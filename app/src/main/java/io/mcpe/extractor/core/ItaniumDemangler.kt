@@ -502,7 +502,7 @@ object ItaniumDemangler {
         private fun parseSubstitution(): String {
             pos++ // consume 'S'
             if (pos >= s.length) return "S?"
-            return when (val c = peek()) {
+            return when (peek()) {
                 't' -> {
                     pos++
                     if (peek().isDigit() || peek() == 'N') {

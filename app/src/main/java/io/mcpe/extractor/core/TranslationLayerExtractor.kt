@@ -278,11 +278,16 @@ object TranslationLayerExtractor {
 
             // Fallback to canonical MCPE 0.15.10 (Protocol 84) ID table if getId() was inlined/stripped
             val shortCls = cls.substringAfterLast("::")
+            val isPureVirtualGetId = vt?.slots?.getOrNull(2)?.mangledSymbol == "__cxa_pure_virtual"
             if (resolvedPacketId == null) {
-                val fallback = Mcpe01510ProtocolKnowledge.KNOWN_01510_PACKET_IDS[shortCls]
-                if (fallback != null) {
-                    resolvedPacketId = fallback
-                    idSource = "known_0_15_10_table"
+                if (isPureVirtualGetId) {
+                    idSource = "abstract_base_packet"
+                } else {
+                    val fallback = Mcpe01510ProtocolKnowledge.KNOWN_01510_PACKET_IDS[shortCls]
+                    if (fallback != null) {
+                        resolvedPacketId = fallback
+                        idSource = "known_0_15_10_table"
+                    }
                 }
             }
 
@@ -373,7 +378,7 @@ object TranslationLayerExtractor {
         }
 
         jw.beginObject()
-        jw.name("schemaVersion").value("1.0.0")
+        jw.name("schemaVersion").value("1.1.0")
         jw.name("generatedAtUtc").value(isoFmt.format(Date()))
         jw.name("purpose").value("MCPE 0.15.10 (armeabi-v7a) reverse-engineered protocol, vtables, wire schemas & offsets for 1.21.111 <-> 0.15.10 translation layer")
 
@@ -433,13 +438,14 @@ object TranslationLayerExtractor {
         jw.name("targetMcpeVersionGuess").value(protocolSummary.targetMcpeVersionGuess)
         jw.name("networkProtocolVersion").value(protocolSummary.networkProtocolVersion)
         jw.name("raknetProtocolVersion").value(protocolSummary.raknetProtocolVersion)
-        jw.name("packetIdBaseOffsetHex").value(
+        jw.name("raknetWrapperByteHex").value(
             protocolSummary.packetIdBaseOffset?.let { "0x%02x".format(it) }
         )
         jw.name("translationNotes").beginObject()
-        jw.name("authentication").value("0.15.10 servers typically run xbox-auth=off (offline/cracked); LoginPacket uses protocol int32BE (84) + zlib-compressed JWT chain + skin data without requiring live Microsoft OAuth.")
-        jw.name("batching").value("0.15.10 BatchPacket (0x94) wraps zlib-compressed framed sub-packets; modern 1.21.111 uses RakNet 0xFE game packet wrapper with VarInt lengths and negotiated compression/encryption.")
-        jw.name("chunks").value("0.15.10 FullChunkDataPacket (0xC2) uses classic 16x16x128 column arrays (blockIds[32768] + blockData[16384] + skyLight[16384] + blockLight[16384] + heightMap[256] + biomeColors[1024] + BlockEntity NBT); 1.21.111 uses paletted 16x16x16 SubChunks.")
+        jw.name("framing").value("MCPE 0.15.10 prefixes RakNet game payloads with 0xFE followed by raw Packet::getId() (0x01..0x41) — unlike 0.14.x, 0.15.10 does NOT add 0x8E to packet IDs.")
+        jw.name("authentication").value("0.15.10 servers typically run xbox-auth=off (offline/cracked); LoginPacket (0x01) uses protocol Int32BE (84) + LongString (Int32BE len + raw zlib-compressed JSON {\"chain\":[...]} + clientData JWT) without requiring live Microsoft OAuth.")
+        jw.name("batching").value("0.15.10 BatchPacket (0x06) wraps Int32BE compressedLen + zlib-compressed sub-packets framed as [Int32BE subLen][1-byte raw packetId (0x01..0x41)][payload]; modern 1.21.111 uses 0xFE + VarInt-framed sub-packets with negotiated compression/encryption.")
+        jw.name("chunks").value("0.15.10 FullChunkDataPacket (0x34) uses classic 16x16x128 column arrays (chunkX Int32BE, chunkZ Int32BE, order Byte, LongString payload: blockIds[32768] + blockData[16384] + skyLight[16384] + blockLight[16384] + heightMap[256] + biomeColors[1024] + Int32LE extraDataCount + BlockEntity NBT); 1.21.111 uses paletted 16x16x16 SubChunks.")
         jw.endObject()
         jw.name("detectedSharedConstants").beginObject()
         protocolSummary.detectedConstants.forEach { (k, v) -> jw.name(k).anyValue(v) }
