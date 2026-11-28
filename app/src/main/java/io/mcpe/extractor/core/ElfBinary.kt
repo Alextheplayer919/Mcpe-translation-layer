@@ -602,7 +602,110 @@ class ElfBinary(file: File) : Closeable {
         symbolByVaddr[clean]?.let { return it }
         pltTargetByVaddr[clean]?.let { return it }
         relocationSymbolByVaddr[vaddr]?.let { return it }
+        if (!is64Bit && headerSummary.machine == EM_ARM) {
+            resolveArmOrThumbVeneer(clean)?.let { return it }
+        }
         return null
+    }
+
+    /**
+     * Resolves GNU gold / bfd long-branch PIC veneers (__ThumbV7PILongThunk_* / Thumb-to-ARM stubs)
+     * emitted near the end of .text when a B.W tail-call is out of range of .plt.
+     */
+    private fun resolveArmOrThumbVeneer(cleanVaddr: Long): ElfSymbol? {
+        val off = vaddrToFileOffset(cleanVaddr) ?: return null
+        if (off < 0 || off + 12 > fileSize) return null
+
+        val hw0 = u16(off)
+        val hw1 = u16(off + 2)
+        val hw2 = u16(off + 4)
+        val hw3 = u16(off + 6)
+
+        // 1. Thumb-2 movw ip / movt ip / add ip, pc / bx ip
+        if (off + 12 <= fileSize) {
+            val hw4 = u16(off + 8)
+            val hw5 = u16(off + 10)
+            if ((hw0 and 0xFBF0) == 0xF240 && ((hw1 ushr 8) and 0xF) == 12 &&
+                (hw2 and 0xFBF0) == 0xF2C0 && ((hw3 ushr 8) and 0xF) == 12 &&
+                hw4 == 0x44FC && hw5 == 0x4760
+            ) {
+                val lo = decodeVeneerMovImm16(hw0, hw1)
+                val hi = decodeVeneerMovImm16(hw2, hw3)
+                val rel = lo.toLong() or (hi.toLong() shl 16)
+                val addPc = (cleanVaddr + 8L) + 4L
+                val target = ((addPc + rel) and 0xFFFFFFFFL) and -2L
+                symbolByVaddr[target]?.let { return it }
+                pltTargetByVaddr[target]?.let { return it }
+            }
+        }
+
+        // 2. Thumb-2 ldr.w ip, [pc, #imm] (0xf8df 0xcXXX) ; add ip, pc (0x44fc) ; bx ip (0x4760)
+        if (hw0 == 0xF8DF && (hw1 ushr 12) == 12 && hw2 == 0x44FC && hw3 == 0x4760) {
+            val litImm = hw1 and 0xFFF
+            val litVaddr = ((cleanVaddr + 4L) and -4L) + litImm
+            val litOff = vaddrToFileOffset(litVaddr)
+            if (litOff != null && litOff + 4 <= fileSize) {
+                val rel = u32(litOff)
+                for (pcBase in longArrayOf(cleanVaddr + 8L, cleanVaddr + 4L)) {
+                    val target = ((pcBase + rel) and 0xFFFFFFFFL) and -2L
+                    symbolByVaddr[target]?.let { return it }
+                    pltTargetByVaddr[target]?.let { return it }
+                }
+            }
+        }
+
+        // 3. GNU gold 16-byte Thumb-to-ARM PIC veneer:
+        //    off+0: bx pc (0x4778) ; nop (0x46c0)
+        //    off+4: ldr ip, [pc, #0] (0xe59fc000)
+        //    off+8: add pc, ip, pc (0xe08cf00f) OR add pc, pc, ip (0xe08ff00c)
+        //    off+12: .word relative_offset
+        val hasThumbSwitch = hw0 == 0x4778
+        val armOff = if (hasThumbSwitch) off + 4 else off
+        val armVaddr = if (hasThumbSwitch) cleanVaddr + 4 else cleanVaddr
+        if (armOff + 12 <= fileSize) {
+            val w0 = u32(armOff).toInt()
+            val w1 = u32(armOff + 4).toInt()
+            if (w0 == 0xE59FC000.toInt() &&
+                (w1 == 0xE08CF00F.toInt() || w1 == 0xE08FF00C.toInt())
+            ) {
+                val rel = u32(armOff + 8)
+                for (pcBase in longArrayOf(armVaddr + 12L, armVaddr + 8L)) {
+                    val target = ((pcBase + rel) and 0xFFFFFFFFL) and -2L
+                    symbolByVaddr[target]?.let { return it }
+                    pltTargetByVaddr[target]?.let { return it }
+                }
+            }
+        }
+
+        // 4. ARM32 16-byte veneer: ldr ip, [pc, #0/4] ; add ip, pc, ip ; bx ip ; .word offset
+        if (armOff + 16 <= fileSize) {
+            val w0 = u32(armOff).toInt()
+            val w1 = u32(armOff + 4).toInt()
+            val w2 = u32(armOff + 8).toInt()
+            if ((w0 == 0xE59FC000.toInt() || w0 == 0xE59FC004.toInt()) &&
+                (w1 == 0xE08FC00C.toInt() || w1 == 0xE08CC00F.toInt()) &&
+                w2 == 0xE12FFF1C.toInt()
+            ) {
+                val litOff = armOff + 8 + (w0 and 0xFFF)
+                if (litOff + 4 <= fileSize) {
+                    val rel = u32(litOff)
+                    for (pcBase in longArrayOf(armVaddr + 12L, armVaddr + 8L)) {
+                        val target = ((pcBase + rel) and 0xFFFFFFFFL) and -2L
+                        symbolByVaddr[target]?.let { return it }
+                        pltTargetByVaddr[target]?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun decodeVeneerMovImm16(hwA: Int, hwB: Int): Int {
+        val i = (hwA ushr 10) and 1
+        val imm4 = hwA and 0xF
+        val imm3 = (hwB ushr 12) and 0x7
+        val imm8 = hwB and 0xFF
+        return (imm4 shl 12) or (i shl 11) or (imm3 shl 8) or imm8
     }
 
     fun readCStringAtVaddr(vaddr: Long, maxLen: Int = 192): String? {
@@ -661,7 +764,8 @@ class ElfBinary(file: File) : Closeable {
                 cls.contains("Recipe") || cls.contains("Container") -> "item"
             cls == "Entity" || cls == "Mob" || cls == "Player" || cls.endsWith("Entity") ||
                 cls.endsWith("Mob") || cls.contains("SynchedEntityData") ||
-                cls.contains("Attribute") -> "entity"
+                cls.contains("Attribute") || mem.contains("EntityType") ||
+                mem.contains("EntityFactory") -> "entity"
             cls.contains("LevelChunk") || cls.contains("SubChunk") || cls.contains("Biome") ||
                 cls.contains("Dimension") -> "world"
             cls.contains("Tag") || cls.contains("Nbt") -> "nbt"

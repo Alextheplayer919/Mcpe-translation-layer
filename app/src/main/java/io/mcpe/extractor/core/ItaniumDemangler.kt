@@ -312,10 +312,14 @@ object ItaniumDemangler {
         }
 
         private fun parseTemplateArgs(): String {
-            if (peek() == 'I') pos++
+            if (peek() == 'I' || peek() == 'J') pos++
             val args = ArrayList<String>(4)
             while (pos < s.length && peek() != 'E') {
-                if (peek() == 'L') {
+                if (peek() == 'J') {
+                    // C++11 template argument pack J <args...> E
+                    val pack = parseTemplateArgs()
+                    if (pack.isNotEmpty()) args.add(pack)
+                } else if (peek() == 'L') {
                     // Literal template argument: L <type> <value> E
                     pos++
                     val litType = parseType()
@@ -330,7 +334,7 @@ object ItaniumDemangler {
                     var depth = 1
                     val startExpr = pos
                     while (pos < s.length && depth > 0) {
-                        if (s[pos] == 'X' || s[pos] == 'I') depth++
+                        if (s[pos] == 'X' || s[pos] == 'I' || s[pos] == 'J') depth++
                         else if (s[pos] == 'E') depth--
                         pos++
                     }
@@ -445,6 +449,40 @@ object ItaniumDemangler {
                 val res = "$mem $cls::*"
                 addSub(res)
                 return res
+            }
+
+            if (c == 'D' && peek(1) == 'p') {
+                // C++11 parameter pack expansion: Dp <type> -> <type>...
+                pos += 2
+                return "${parseType()}..."
+            }
+
+            if (c == 'D' && (peek(1) == 't' || peek(1) == 'T')) {
+                // decltype(...) expression: Dt/DT <expr> E
+                pos += 2
+                var depth = 1
+                while (pos < s.length && depth > 0) {
+                    if (s[pos] == 'I' || s[pos] == 'J') depth++
+                    else if (s[pos] == 'E') depth--
+                    pos++
+                }
+                return "decltype(...)"
+            }
+
+            if (c == 'T') {
+                // Template parameter reference: T_, T0_, T1_, ...
+                pos++
+                val startIdx = pos
+                while (pos < s.length && s[pos] != '_') pos++
+                val idxStr = s.substring(startIdx, pos)
+                if (peek() == '_') pos++
+                val paramNum = if (idxStr.isEmpty()) 0 else (idxStr.toIntOrNull() ?: 0) + 1
+                var tRef = "T$paramNum"
+                if (peek() == 'I') {
+                    tRef = "$tRef<${parseTemplateArgs()}>"
+                }
+                addSub(tRef)
+                return tRef
             }
 
             if (c == 'D' && (peek(1) == 'n' || peek(1) == 'i' || peek(1) == 's')) {

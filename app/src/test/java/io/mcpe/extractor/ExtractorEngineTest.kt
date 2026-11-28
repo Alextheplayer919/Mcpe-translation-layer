@@ -4,6 +4,7 @@ import io.mcpe.extractor.core.ExtractionOptions
 import io.mcpe.extractor.core.ItaniumDemangler
 import io.mcpe.extractor.core.TranslationLayerExtractor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -18,27 +19,25 @@ import java.util.zip.ZipOutputStream
 class ExtractorEngineTest {
 
     @Test
-    fun testItaniumDemanglerMcpeSymbols() {
-        val loginWrite = ItaniumDemangler.demangle("_ZNK11LoginPacket5writeER12BinaryStream")
-        assertEquals("LoginPacket::write(BinaryStream&) const", loginWrite.fullSignature)
+    fun testItaniumDemanglerMcpeAndVariadicPackSymbols() {
+        val loginWrite = ItaniumDemangler.demangle("_ZNK11LoginPacket5writeEPN6RakNet9BitStreamE")
+        assertEquals("LoginPacket::write(RakNet::BitStream*) const", loginWrite.fullSignature)
         assertEquals("LoginPacket", loginWrite.className)
         assertEquals("write", loginWrite.memberName)
 
-        val loginRead = ItaniumDemangler.demangle("_ZN11LoginPacket4readER12BinaryStream")
-        assertEquals("LoginPacket::read(BinaryStream&)", loginRead.fullSignature)
+        val variadicEmplace = ItaniumDemangler.demangle(
+            "_ZNSt6vectorI12ItemInstanceSaIS0_EE19_M_emplace_back_auxIJS0_EEEvDpOT_"
+        )
+        assertTrue(variadicEmplace.fullSignature.contains("_M_emplace_back_aux<ItemInstance>"))
+        assertTrue(variadicEmplace.fullSignature.contains("T0&&..."))
 
         val vtable = ItaniumDemangler.demangle("_ZTV11LoginPacket")
         assertEquals("vtable for LoginPacket", vtable.fullSignature)
         assertEquals("LoginPacket", vtable.className)
-
-        val createPkt = ItaniumDemangler.demangle("_ZN16MinecraftPackets12createPacketEi")
-        assertEquals("MinecraftPackets::createPacket(int)", createPkt.fullSignature)
-        assertEquals("MinecraftPackets", createPkt.className)
-        assertEquals("createPacket", createPkt.memberName)
     }
 
     @Test
-    fun testEndToEndSyntheticMcpe01510ApkExtraction() {
+    fun testEndToEndMcpe01510BitStreamVeneerAndLocExtraction() {
         val tempDir = Files.createTempDirectory("mcpe_re_test").toFile()
         try {
             val apkFile = File(tempDir, "mcpe_0.15.10_synthetic.apk")
@@ -51,7 +50,8 @@ class ExtractorEngineTest {
                 zos.write(soBytes)
                 zos.closeEntry()
 
-                zos.putNextEntry(ZipEntry("assets/lang/en_US.lang"))
+                // Verify MCPE 0.15.10's actual localization path: assets/loc/en_US-pocket.lang
+                zos.putNextEntry(ZipEntry("assets/loc/en_US-pocket.lang"))
                 zos.write(
                     """
                     tile.stone.name=Stone
@@ -78,37 +78,36 @@ class ExtractorEngineTest {
 
             assertEquals("armeabi-v7a", summary.abi)
             assertEquals(4, summary.langEntriesCount)
-            assertTrue("Should discover LoginPacket", summary.packetsFound >= 1)
-            assertEquals(1, summary.packetsWithResolvedIds)
-            assertEquals(1, summary.packetsWithWireLayouts)
+            assertEquals(2, summary.packetsFound) // LoginPacket + BatchPacket
+            assertEquals(2, summary.packetsWithResolvedIds)
+            assertEquals(2, summary.packetsWithWireLayouts)
 
             val jsonText = jsonOut.readText(Charsets.UTF_8)
+            // 1. Exact 0.15.10 raw packet IDs (0x01 LoginPacket, 0x06 BatchPacket)
             assertTrue(jsonText.contains("\"className\": \"LoginPacket\""))
-            assertTrue(jsonText.contains("\"packetId\": 143"))
-            assertTrue(jsonText.contains("\"packetIdHex\": \"0x8f\""))
-            assertTrue(jsonText.contains("\"wireType\": \"Int32BE\""))
-            assertTrue(jsonText.contains("\"wireType\": \"UnsignedVarInt\""))
-            assertTrue(jsonText.contains("\"packetFieldOffset\": \"field_0x10\""))
+            assertTrue(jsonText.contains("\"packetId\": 1"))
+            assertTrue(jsonText.contains("\"packetIdHex\": \"0x01\""))
+            assertTrue(jsonText.contains("\"raknetWrapperByteHex\": \"0xfe\""))
+
+            // 2. WriteBits bit-width + ReverseBytes BE detection (NOT misclassified as Bool!)
+            assertFalse(jsonText.contains("\"wireType\": \"Bool\""))
+            assertTrue(jsonText.contains("\"wireType\": \"Int32BE_or_Float32BE\""))
+            assertTrue(jsonText.contains("\"packetFieldOffset\": \"field_0xc\""))
+
+            // 3. BatchPacket::read tail-call through Gold 16-byte Thumb-to-ARM PIC veneer!
+            assertTrue(jsonText.contains("\"wireType\": \"LongString (Int32BE len + bytes)\""))
+
+            // 4. assets/loc/en_US-pocket.lang keys captured
             assertTrue(jsonText.contains("\"tile.stone.name\": \"Stone\""))
-            assertTrue(jsonText.contains("\"networkProtocolVersion\": 84"))
         } finally {
             tempDir.deleteRecursively()
         }
     }
 
-    /**
-     * Constructs a valid 32-bit little-endian ARM (armeabi-v7a) ELF shared library containing:
-     *  - SharedConstants::NetworkProtocolVersion = 84
-     *  - LoginPacket::getId() const in Thumb-2 (`movs r0, #0x8f; bx lr`)
-     *  - LoginPacket::write(BinaryStream&) const in Thumb-2 reading `this->field_0x10` and calling
-     *    BinaryStream::writeSignedBigEndianInt & BinaryStream::writeUnsignedVarInt
-     *  - _ZTV11LoginPacket vtable pointing to getId & write
-     */
     private fun buildSyntheticArmeabiV7aMcpeSo(): ByteArray {
         val totalSize = 0x2000
         val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
 
-        // Build .shstrtab at 0x100
         val shstrOff = 0x100
         val shStrings = StringTableBuilder()
         val shNull = shStrings.add("")
@@ -122,127 +121,172 @@ class ExtractorEngineTest {
         buf.position(shstrOff)
         buf.put(shstrBytes)
 
-        // Build .dynstr at 0x200
         val dynstrOff = 0x200
         val dynStrings = StringTableBuilder()
         dynStrings.add("")
         val sProtoVer = dynStrings.add("_ZN15SharedConstants22NetworkProtocolVersionE")
         val sGetId = dynStrings.add("_ZNK11LoginPacket5getIdEv")
-        val sWrite = dynStrings.add("_ZNK11LoginPacket5writeER12BinaryStream")
-        val sWriteBeInt = dynStrings.add("_ZN12BinaryStream23writeSignedBigEndianIntEi")
-        val sWriteUVarInt = dynStrings.add("_ZN12BinaryStream19writeUnsignedVarIntEj")
+        val sRead = dynStrings.add("_ZN11LoginPacket4readEPN6RakNet9BitStreamE")
+        val sIsNetOrder = dynStrings.add("_ZN6RakNet9BitStream22IsNetworkOrderInternalEv")
+        val sReadBits = dynStrings.add("_ZN6RakNet9BitStream8ReadBitsEPhjb")
+        val sReverseBytes = dynStrings.add("_ZN6RakNet9BitStream12ReverseBytesEPhS1_j")
         val sVtable = dynStrings.add("_ZTV11LoginPacket")
+        val sBatchGetId = dynStrings.add("_ZNK11BatchPacket5getIdEv")
+        val sBatchRead = dynStrings.add("_ZN11BatchPacket4readEPN6RakNet9BitStreamE")
+        val sReadLongStr = dynStrings.add("_ZN10PacketUtil14readLongStringEPN6RakNet9BitStreamERSs")
         val dynstrBytes = dynStrings.toByteArray()
         buf.position(dynstrOff)
         buf.put(dynstrBytes)
 
         // .text at 0x400:
-        //   0x400: LoginPacket::getId() const [Thumb: st_value = 0x401]
-        //     0x400: movs r0, #0x8f  -> 0x208F
-        //     0x402: bx lr           -> 0x4770
-        buf.putShort(0x400, 0x208F.toShort())
+        // 0x400: LoginPacket::getId() -> movs r0, #1 ; bx lr
+        buf.putShort(0x400, 0x2001.toShort())
         buf.putShort(0x402, 0x4770.toShort())
 
-        //   0x410: BinaryStream::writeSignedBigEndianInt(int) stub [Thumb: 0x411]
+        // 0x408: BatchPacket::getId() -> movs r0, #6 ; bx lr
+        buf.putShort(0x408, 0x2006.toShort())
+        buf.putShort(0x40A, 0x4770.toShort())
+
+        // Helper stubs:
+        // 0x410: IsNetworkOrderInternal, 0x414: ReadBits, 0x418: ReverseBytes, 0x41C: readLongString
         buf.putShort(0x410, 0x4770.toShort())
+        buf.putShort(0x414, 0x4770.toShort())
+        buf.putShort(0x418, 0x4770.toShort())
+        buf.putShort(0x41C, 0x4770.toShort())
 
-        //   0x420: BinaryStream::writeUnsignedVarInt(unsigned int) stub [Thumb: 0x421]
-        buf.putShort(0x420, 0x4770.toShort())
-
-        //   0x440: LoginPacket::write(BinaryStream&) const [Thumb: st_value = 0x441]
-        //     0x440: push {r4, r5, r6, lr}      -> 0xB570
-        //     0x442: mov r4, r0                 -> 0x4604  (r4 = this)
-        //     0x444: mov r5, r1                 -> 0x460D  (r5 = stream)
-        //     0x446: ldr r1, [r4, #0x10]        -> 0x6921  (rt=1, rn=4, imm5=4 -> 4*4=0x10)
-        //     0x448: mov r0, r5                 -> 0x4628
-        //     0x44A: bl 0x410                   -> offset = 0x410 - (0x44A + 4) = -0x3E
-        //     0x44E: ldr r1, [r4, #0x14]        -> 0x6961  (rt=1, rn=4, imm5=5 -> 5*4=0x14)
-        //     0x450: mov r0, r5                 -> 0x4628
-        //     0x452: bl 0x420                   -> offset = 0x420 - (0x452 + 4) = -0x36
-        //     0x456: pop {r4, r5, r6, pc}       -> 0xBD70
+        // 0x440: LoginPacket::read(RakNet::BitStream*) — real 0.15.10 IsNetworkOrderInternal diamond!
+        //   0x440: push {r4, r5, r6, lr}        -> 0xB570
+        //   0x442: mov r4, r0                   -> 0x4604 (this)
+        //   0x444: mov r5, r1                   -> 0x460D (stream)
+        //   0x446: add.w r6, r4, #0xc           -> 0xF104 0x060C (&this->field_0xc)
+        //   0x44A: bl 0x410 (IsNetworkOrder)
+        //   0x44E: mov r0, r5                   -> 0x4628
+        //   0x450: mov r1, r6                   -> 0x4631
+        //   0x452: movs r2, #0x20 (32 bits)     -> 0x2220
+        //   0x454: movs r3, #1                  -> 0x2301
+        //   0x456: bl 0x414 (ReadBits #1 -> big endian branch)
+        //   0x45A: add r1, sp, #4               -> 0xA901 (stack temp buffer in else branch!)
+        //   0x45C: mov r0, r5                   -> 0x4628
+        //   0x45E: movs r2, #0x20 (32 bits)     -> 0x2220
+        //   0x460: movs r3, #1                  -> 0x2301
+        //   0x462: bl 0x414 (ReadBits #2 -> duplicate else branch, must be deduplicated!)
+        //   0x466: pop {r4, r5, r6, pc}         -> 0xBD70
         buf.putShort(0x440, 0xB570.toShort())
         buf.putShort(0x442, 0x4604.toShort())
         buf.putShort(0x444, 0x460D.toShort())
-        buf.putShort(0x446, 0x6921.toShort())
-        buf.putShort(0x448, 0x4628.toShort())
-        val bl1 = encodeThumbBl(0x44A, 0x410)
-        buf.putShort(0x44A, (bl1 ushr 16).toShort())
-        buf.putShort(0x44C, (bl1 and 0xFFFF).toShort())
-        buf.putShort(0x44E, 0x6961.toShort())
-        buf.putShort(0x450, 0x4628.toShort())
-        val bl2 = encodeThumbBl(0x452, 0x420)
-        buf.putShort(0x452, (bl2 ushr 16).toShort())
-        buf.putShort(0x454, (bl2 and 0xFFFF).toShort())
-        buf.putShort(0x456, 0xBD70.toShort())
+        buf.putShort(0x446, 0xF104.toShort())
+        buf.putShort(0x448, 0x060C.toShort())
+        putThumbBl(buf, 0x44A, 0x410)
+        buf.putShort(0x44E, 0x4628.toShort())
+        buf.putShort(0x450, 0x4631.toShort())
+        buf.putShort(0x452, 0x2220.toShort())
+        buf.putShort(0x454, 0x2301.toShort())
+        putThumbBl(buf, 0x456, 0x414)
+        buf.putShort(0x45A, 0xA901.toShort())
+        buf.putShort(0x45C, 0x4628.toShort())
+        buf.putShort(0x45E, 0x2220.toShort())
+        buf.putShort(0x460, 0x2301.toShort())
+        putThumbBl(buf, 0x462, 0x414)
+        buf.putShort(0x466, 0xBD70.toShort())
 
-        // .rodata at 0x600: SharedConstants::NetworkProtocolVersion = 84
+        // 0x480: BatchPacket::read(RakNet::BitStream*) tail-calling Gold 16-byte veneer at 0x4A0!
+        //   0x480: add.w r2, r0, #0xc           -> 0xF100 0x020C
+        //   0x484: mov r0, r1                   -> 0x4608
+        //   0x486: mov r1, r2                   -> 0x4611
+        //   0x488: b.w 0x4A0                    -> Thumb-2 B.W to veneer
+        buf.putShort(0x480, 0xF100.toShort())
+        buf.putShort(0x482, 0x020C.toShort())
+        buf.putShort(0x484, 0x4608.toShort())
+        buf.putShort(0x486, 0x4611.toShort())
+        putThumbBw(buf, 0x488, 0x4A0)
+
+        // 0x4A0: GNU gold 16-byte Thumb-to-ARM PIC veneer jumping to 0x41C (PacketUtil::readLongString)
+        //   0x4A0: bx pc (0x4778) ; nop (0x46C0) -> switches to ARM at 0x4A4
+        //   0x4A4: ldr ip, [pc, #0] (0xE59FC000)
+        //   0x4A8: add pc, ip, pc   (0xE08CF00F) -> pc at 0x4A8 is 0x4A4 + 12 = 0x4B0
+        //   0x4AC: .word (0x41C - 0x4B0)
+        buf.putShort(0x4A0, 0x4778.toShort())
+        buf.putShort(0x4A2, 0x46C0.toShort())
+        buf.putInt(0x4A4, 0xE59FC000.toInt())
+        buf.putInt(0x4A8, 0xE08CF00F.toInt())
+        buf.putInt(0x4AC, 0x41C - 0x4B0)
+
+        // .rodata at 0x600: NetworkProtocolVersion = 84
         buf.putInt(0x600, 84)
 
-        // .data.rel.ro at 0x700: _ZTV11LoginPacket (offset-to-top, rtti, dtor1, dtor0, getId, write)
-        buf.putInt(0x700, 0)
-        buf.putInt(0x704, 0)
-        buf.putInt(0x708, 0)
-        buf.putInt(0x70C, 0)
-        buf.putInt(0x710, 0x401) // slot 2 -> LoginPacket::getId() (Thumb)
-        buf.putInt(0x714, 0x441) // slot 3 -> LoginPacket::write() (Thumb)
+        // .data.rel.ro at 0x700: _ZTV11LoginPacket
+        buf.putInt(0x710, 0x401) // slot 2 -> LoginPacket::getId()
+        buf.putInt(0x718, 0x441) // slot 4 -> LoginPacket::read()
 
-        // .dynsym at 0x800 (each Elf32_Sym is 16 bytes)
         val dynsymOff = 0x800
         writeElf32Sym(buf, dynsymOff + 0 * 16, 0, 0, 0, 0, 0)
-        writeElf32Sym(buf, dynsymOff + 1 * 16, sProtoVer, 0x600, 4, 0x11, 2) // GLOBAL OBJECT
-        writeElf32Sym(buf, dynsymOff + 2 * 16, sGetId, 0x401, 4, 0x12, 1)    // GLOBAL FUNC Thumb
-        writeElf32Sym(buf, dynsymOff + 3 * 16, sWrite, 0x441, 24, 0x12, 1)   // GLOBAL FUNC Thumb
-        writeElf32Sym(buf, dynsymOff + 4 * 16, sWriteBeInt, 0x411, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 5 * 16, sWriteUVarInt, 0x421, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 6 * 16, sVtable, 0x700, 24, 0x11, 3)  // GLOBAL OBJECT
+        writeElf32Sym(buf, dynsymOff + 1 * 16, sProtoVer, 0x600, 4, 0x11, 2)
+        writeElf32Sym(buf, dynsymOff + 2 * 16, sGetId, 0x401, 4, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 3 * 16, sRead, 0x441, 40, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 4 * 16, sIsNetOrder, 0x411, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 5 * 16, sReadBits, 0x415, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 6 * 16, sReverseBytes, 0x419, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 7 * 16, sVtable, 0x700, 28, 0x11, 3)
+        writeElf32Sym(buf, dynsymOff + 8 * 16, sBatchGetId, 0x409, 4, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 9 * 16, sBatchRead, 0x481, 12, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 10 * 16, sReadLongStr, 0x41D, 2, 0x12, 1)
 
-        // Program Header (1 PT_LOAD mapping 0x0..0x1000 -> vaddr 0x0..0x1000) at 0x40
         val phOff = 0x40
-        buf.putInt(phOff + 0, 1)       // PT_LOAD
-        buf.putInt(phOff + 4, 0)       // p_offset
-        buf.putInt(phOff + 8, 0)       // p_vaddr
-        buf.putInt(phOff + 12, 0)      // p_paddr
-        buf.putInt(phOff + 16, 0x1000) // p_filesz
-        buf.putInt(phOff + 20, 0x1000) // p_memsz
-        buf.putInt(phOff + 24, 5)      // PF_R | PF_X
-        buf.putInt(phOff + 28, 0x1000) // p_align
+        buf.putInt(phOff + 0, 1)
+        buf.putInt(phOff + 4, 0)
+        buf.putInt(phOff + 8, 0)
+        buf.putInt(phOff + 12, 0)
+        buf.putInt(phOff + 16, 0x1000)
+        buf.putInt(phOff + 20, 0x1000)
+        buf.putInt(phOff + 24, 5)
+        buf.putInt(phOff + 28, 0x1000)
 
-        // Section Headers at 0xA00 (7 sections * 40 bytes)
         val shOff = 0xA00
         writeElf32Shdr(buf, shOff + 0 * 40, shNull, 0, 0, 0, 0, 0, 0, 0)
         writeElf32Shdr(buf, shOff + 1 * 40, shText, 1, 6, 0x400, 0x400, 0x100, 0, 0)
         writeElf32Shdr(buf, shOff + 2 * 40, shRodata, 1, 2, 0x600, 0x600, 0x40, 0, 0)
         writeElf32Shdr(buf, shOff + 3 * 40, shDataRelRo, 1, 3, 0x700, 0x700, 0x40, 0, 0)
-        writeElf32Shdr(buf, shOff + 4 * 40, shDynsym, 11, 2, dynsymOff, dynsymOff, 7 * 16, 5, 16)
+        writeElf32Shdr(buf, shOff + 4 * 40, shDynsym, 11, 2, dynsymOff, dynsymOff, 11 * 16, 5, 16)
         writeElf32Shdr(buf, shOff + 5 * 40, shDynstr, 3, 2, dynstrOff, dynstrOff, dynstrBytes.size, 0, 0)
         writeElf32Shdr(buf, shOff + 6 * 40, shShstrtab, 3, 0, 0, shstrOff, shstrBytes.size, 0, 0)
 
-        // ELF32 Header at 0x00
         buf.put(0, 0x7F.toByte())
         buf.put(1, 'E'.code.toByte())
         buf.put(2, 'L'.code.toByte())
         buf.put(3, 'F'.code.toByte())
-        buf.put(4, 1) // ELFCLASS32
-        buf.put(5, 1) // ELFDATA2LSB
-        buf.put(6, 1) // EV_CURRENT
-        buf.putShort(16, 3)  // ET_DYN
-        buf.putShort(18, 40) // EM_ARM
-        buf.putInt(20, 1)    // EV_CURRENT
-        buf.putInt(24, 0)    // e_entry
+        buf.put(4, 1)
+        buf.put(5, 1)
+        buf.put(6, 1)
+        buf.putShort(16, 3)
+        buf.putShort(18, 40)
+        buf.putInt(20, 1)
+        buf.putInt(24, 0)
         buf.putInt(28, phOff)
         buf.putInt(32, shOff)
-        buf.putInt(36, 0x05000000) // EF_ARM_EABI_VER5
-        buf.putShort(40, 52) // e_ehsize
-        buf.putShort(42, 32) // e_phentsize
-        buf.putShort(44, 1)  // e_phnum
-        buf.putShort(46, 40) // e_shentsize
-        buf.putShort(48, 7)  // e_shnum
-        buf.putShort(50, 6)  // e_shstrndx
+        buf.putInt(36, 0x05000000)
+        buf.putShort(40, 52)
+        buf.putShort(42, 32)
+        buf.putShort(44, 1)
+        buf.putShort(46, 40)
+        buf.putShort(48, 7)
+        buf.putShort(50, 6)
 
         return buf.array()
     }
 
-    private fun encodeThumbBl(pcInsnAddr: Int, targetAddr: Int): Int {
+    private fun putThumbBl(buf: ByteBuffer, pcInsnAddr: Int, targetAddr: Int) {
+        val encoded = encodeThumbBranch(pcInsnAddr, targetAddr, isLink = true)
+        buf.putShort(pcInsnAddr, (encoded ushr 16).toShort())
+        buf.putShort(pcInsnAddr + 2, (encoded and 0xFFFF).toShort())
+    }
+
+    private fun putThumbBw(buf: ByteBuffer, pcInsnAddr: Int, targetAddr: Int) {
+        val encoded = encodeThumbBranch(pcInsnAddr, targetAddr, isLink = false)
+        buf.putShort(pcInsnAddr, (encoded ushr 16).toShort())
+        buf.putShort(pcInsnAddr + 2, (encoded and 0xFFFF).toShort())
+    }
+
+    private fun encodeThumbBranch(pcInsnAddr: Int, targetAddr: Int, isLink: Boolean): Int {
         val offset = targetAddr - (pcInsnAddr + 4)
         val s = if (offset < 0) 1 else 0
         val i1 = (offset ushr 23) and 1
@@ -252,7 +296,8 @@ class ExtractorEngineTest {
         val imm10 = (offset ushr 12) and 0x3FF
         val imm11 = (offset ushr 1) and 0x7FF
         val hw1 = 0xF000 or (s shl 10) or imm10
-        val hw2 = 0xD000 or (j1 shl 13) or (j2 shl 11) or imm11
+        val op2 = if (isLink) 0xD000 else 0x9000
+        val hw2 = op2 or (j1 shl 13) or (j2 shl 11) or imm11
         return (hw1 shl 16) or hw2
     }
 

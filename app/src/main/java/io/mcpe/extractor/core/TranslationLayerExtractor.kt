@@ -325,11 +325,12 @@ object TranslationLayerExtractor {
             val shouldInspectBody = sym.type == "FUNC" && (
                 (decompileInitMethod != null && sym.memberName?.contains(decompileInitMethod, ignoreCase = true) == true) ||
                     sym.memberName == "init" ||
-                    sym.memberName?.startsWith("register") == true
+                    sym.memberName?.startsWith("register") == true ||
+                    sym.memberName?.contains("EntityTypeToString") == true
                 )
 
             if (shouldInspectBody) {
-                val dec = ThumbArmDecompiler.decompileMethod(elf, sym, "registry_init", maxBytesCap = 16384L)
+                val dec = ThumbArmDecompiler.decompileMethod(elf, sym, "registry_init", maxBytesCap = 65536L)
                 if (dec != null) {
                     strings = dec.referencedStrings
                 }

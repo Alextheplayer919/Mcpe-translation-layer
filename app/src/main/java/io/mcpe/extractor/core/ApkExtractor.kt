@@ -97,9 +97,9 @@ object ApkExtractor {
                             extractedCandidates[name] = outSo
                         }
                     }
-                    name.equals("assets/lang/en_US.lang", ignoreCase = true) ||
-                        name.equals("assets/resource_packs/vanilla/texts/en_US.lang", ignoreCase = true) -> {
-                        if (langText == null) {
+                    name.lowercase().endsWith(".lang") &&
+                        name.lowercase().substringAfterLast('/').startsWith("en_us") -> {
+                        if (langText == null || name.lowercase().contains("en_us-pocket.lang") || name.lowercase().endsWith("/en_us.lang")) {
                             langText = String(zis.readBytes(), Charsets.UTF_8)
                         }
                     }
