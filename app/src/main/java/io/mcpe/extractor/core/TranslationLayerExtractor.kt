@@ -182,7 +182,7 @@ object TranslationLayerExtractor {
             targetMcpeVersionGuess = versionGuess,
             networkProtocolVersion = effectiveProto,
             raknetProtocolVersion = effectiveRaknet,
-            packetIdBaseOffset = Mcpe01510ProtocolKnowledge.MCPE_01510_PACKET_ID_BASE,
+            packetIdBaseOffset = Mcpe01510ProtocolKnowledge.MCPE_01510_RAKNET_WRAPPER_BYTE,
             detectedConstants = detected,
             createPacketDecompiled = createPacketDecompiled
         )
