@@ -270,6 +270,10 @@ data class AnalysisReportSummary(
     val itemIdMappingsCount: Int = 0,
     val entityIdMappingsCount: Int = 0,
     val biomeIdMappingsCount: Int = 0,
+    val cerealSchemasCount: Int = 0,
+    val ehFrameFunctionsCount: Int = 0,
+    val engineUsed: String = "Thumb-2 Kotlin RE",
+    val extractedSoFilePath: String? = null,
     val splitFiles: List<SplitJsonFileEntry> = emptyList(),
     val outputJsonSizeBytes: Long,
     val topSamplePackets: List<String>

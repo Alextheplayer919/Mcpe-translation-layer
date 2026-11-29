@@ -1,5 +1,6 @@
 package io.mcpe.extractor.core
 
+import io.mcpe.extractor.nativebridge.RustGhidraBridge
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
@@ -114,6 +115,27 @@ object TranslationLayerExtractor {
 
         try {
             ElfBinary(extracted.soFile).use { elf ->
+                val gameCppSymbols = elf.symbols.count {
+                    it.mangledName.startsWith("_ZN") &&
+                        !it.mangledName.startsWith("_ZNSt") &&
+                        !it.mangledName.startsWith("_ZNKSt")
+                }
+                val isModernBedrockTarget = elf.is64Bit ||
+                    (apkMeta.versionName?.startsWith("1.") == true) ||
+                    (gameCppSymbols == 0 && !apkMeta.sourceFileName.contains("0.15"))
+
+                if (isModernBedrockTarget) {
+                    return Bedrock121111BundleExporter.exportModernBundle(
+                        extracted = extracted,
+                        elf = elf,
+                        workDir = workDir,
+                        bundleDir = bundleDir,
+                        outputBundleZipFile = outputBundleZipFile,
+                        options = options,
+                        onProgress = onProgress
+                    )
+                }
+
                 onProgress(18, "Parsed ${elf.headerSummary.abiName} ELF (${elf.symbols.size} symbols). Reconstructing vtables...")
 
                 val relevantVtables = VtableAnalyzer.reconstructVtables(elf) { sym ->
@@ -276,6 +298,16 @@ object TranslationLayerExtractor {
                     "${pkt.className} [id=$idStr, w=${pkt.writeLayout.size}, r=${pkt.readLayout.size}]"
                 }
 
+                if (RustGhidraBridge.isAvailable && extracted.soFile.exists()) {
+                    runCatching { RustGhidraBridge.openSession(extracted.soFile) }
+                }
+
+                val engineDesc = if (RustGhidraBridge.isAvailable) {
+                    "Thumb-2 RE + Ghidra 12.2 Inspector Ready"
+                } else {
+                    "Thumb-2 Kotlin RE"
+                }
+
                 return AnalysisReportSummary(
                     apkVersionName = apkMeta.versionName ?: protocolSummary.targetMcpeVersionGuess,
                     abi = elf.headerSummary.abiName,
@@ -296,15 +328,16 @@ object TranslationLayerExtractor {
                     itemIdMappingsCount = itemIdMappings.size,
                     entityIdMappingsCount = entityIdMappings.size,
                     biomeIdMappingsCount = biomeIdMappings.size,
+                    engineUsed = engineDesc,
+                    extractedSoFilePath = extracted.soFile.absolutePath,
                     splitFiles = finalEntries,
                     outputJsonSizeBytes = outputBundleZipFile.length(),
                     topSamplePackets = samplePackets
                 )
             }
         } finally {
-            if (extracted.soFile != inputFile && extracted.soFile.exists()) {
-                extracted.soFile.delete()
-            }
+            // Keep extracted.soFile in workDir so the On-Device Ghidra 12.2 Inspector can decompile on demand;
+            // ApkExtractor cleans stale .so files on the next extraction run.
             for ((_, df) in extracted.dexFiles) {
                 if (df.exists()) df.delete()
             }

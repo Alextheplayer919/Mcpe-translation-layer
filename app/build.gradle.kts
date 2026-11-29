@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +13,12 @@ android {
         applicationId = "io.mcpe.extractor"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "2.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -40,6 +46,19 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    testOptions {
+        unitTests.all { testTask ->
+            val hostRustLibDir = File(rootProject.projectDir, "rust/mcpe_ghidra_rust/target/release").absolutePath
+            val existingPath = System.getProperty("java.library.path").orEmpty()
+            val combinedPath = if (existingPath.isEmpty()) {
+                hostRustLibDir
+            } else {
+                "$hostRustLibDir${File.pathSeparator}$existingPath"
+            }
+            testTask.systemProperty("java.library.path", combinedPath)
+        }
     }
 }
 

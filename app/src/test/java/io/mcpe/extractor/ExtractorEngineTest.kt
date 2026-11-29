@@ -3,6 +3,7 @@ package io.mcpe.extractor
 import io.mcpe.extractor.core.ExtractionOptions
 import io.mcpe.extractor.core.ItaniumDemangler
 import io.mcpe.extractor.core.TranslationLayerExtractor
+import io.mcpe.extractor.nativebridge.RustGhidraBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -629,5 +630,348 @@ class ExtractorEngineTest {
         }
 
         fun toByteArray(): ByteArray = out.toByteArray()
+    }
+
+    @Test
+    fun testStripped121111Arm64ApkWithRustGhidraEngineAndInspector() {
+        assertTrue(
+            "Expected native libmcpe_ghidra_rust.so loaded for 1.21.111 JNI test (${RustGhidraBridge.loadError})",
+            RustGhidraBridge.isAvailable
+        )
+
+        val tempDir = Files.createTempDirectory("mcpe_121111_re_test").toFile()
+        try {
+            val apkFile = File(tempDir, "minecraft_1.21.111_synthetic.apk")
+            val bundleDir = File(tempDir, "bundle_121111_out")
+            val bundleZip = File(tempDir, "mcpe_1.21.111_re_bundle.zip")
+            val workDir = File(tempDir, "work_121111")
+
+            val soBytes = buildSyntheticStrippedArm64Bedrock121111So()
+            val dexBytes = buildSyntheticClassesDex()
+
+            ZipOutputStream(FileOutputStream(apkFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("classes.dex"))
+                zos.write(dexBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("lib/arm64-v8a/libminecraftpe.so"))
+                zos.write(soBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/resource_packs/vanilla/texts/en_US.lang"))
+                zos.write(
+                    """
+                    tile.stone.name=Stone
+                    item.netherite_sword.name=Netherite Sword
+                    entity.breeze.name=Breeze
+                    biome.cherry_grove.name=Cherry Grove
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/resource_packs/vanilla/blocks.json"))
+                zos.write("""{ "stone": { "sound": "stone" } }""".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/resource_packs/vanilla/biomes_client.json"))
+                zos.write("""{ "biomes": { "cherry_grove": {} } }""".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            val summary = TranslationLayerExtractor.analyzeAndExportBundle(
+                inputFile = apkFile,
+                sourceDisplayName = apkFile.name,
+                workDir = workDir,
+                bundleDir = bundleDir,
+                outputBundleZipFile = bundleZip,
+                options = ExtractionOptions(
+                    decompilePackets = true,
+                    extractRegistries = true,
+                    includeDexAnalysis = true,
+                    includeAllSymbols = true,
+                    prettyPrint = true
+                )
+            )
+
+            assertEquals("arm64-v8a", summary.abi)
+            assertEquals("1.21.111", summary.apkVersionName)
+            assertEquals(8, summary.splitFiles.size)
+            assertEquals(2, summary.packetsFound)
+            assertEquals(2, summary.packetsWithResolvedIds)
+            assertTrue(summary.cerealSchemasCount >= 1)
+            assertEquals(1, summary.blockIdMappingsCount)
+            assertEquals(1, summary.itemIdMappingsCount)
+            assertEquals(1, summary.entityIdMappingsCount)
+            assertEquals(1, summary.biomeIdMappingsCount)
+
+            ZipFile(bundleZip).use { zf ->
+                val names = zf.entries().asSequence().map { it.name }.toList()
+                assertEquals(
+                    listOf(
+                        "00_manifest_and_apk.json",
+                        "01_classes_dex.json",
+                        "02_protocol_and_packets.json",
+                        "03_blocks_and_world.json",
+                        "04_items_and_inventory.json",
+                        "05_entities_and_movement.json",
+                        "06_vtables_and_symbols.json",
+                        "07_cereal_and_ghidra_ir.json"
+                    ),
+                    names
+                )
+
+                val j02 = zf.getInputStream(zf.getEntry("02_protocol_and_packets.json")).bufferedReader().readText()
+                assertTrue(j02.contains("\"networkProtocolVersion\": 844"))
+                assertTrue(j02.contains("\"LoginPacket\""))
+                assertTrue(j02.contains("\"StartGamePacket\""))
+                assertTrue(j02.contains("UnsignedVarInt"))
+
+                val j07 = zf.getInputStream(zf.getEntry("07_cereal_and_ghidra_ir.json")).bufferedReader().readText()
+                assertTrue(j07.contains("\"StartGamePayload\""))
+                assertTrue(j07.contains("AARCH64:LE:64:v8A:default"))
+            }
+
+            // Verify live On-Device Ghidra 12.2 Inspector over JNI!
+            val hits = RustGhidraBridge.search("StartGamePacket", 20)
+            assertFalse(hits.isEmpty())
+
+            val vt = RustGhidraBridge.inspectVtable("StartGamePacket")
+            assertEquals("StartGamePacket", vt.className)
+            assertTrue(vt.ancestryChain.any { it.contains("PayloadPacket") })
+            assertTrue(vt.ancestryChain.contains("Packet"))
+
+            val decomp = RustGhidraBridge.decompileTarget("0x1100")
+            assertTrue(decomp.pseudocode.isNotEmpty())
+            assertTrue(decomp.disassembly.isNotEmpty())
+            assertTrue(decomp.pcodeOpCount > 0)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun buildSyntheticStrippedArm64Bedrock121111So(): ByteArray {
+        val img = ByteArray(0x5000)
+        val buf = ByteBuffer.wrap(img).order(ByteOrder.LITTLE_ENDIAN)
+
+        // ELF64 header
+        img[0] = 0x7F
+        img[1] = 'E'.code.toByte()
+        img[2] = 'L'.code.toByte()
+        img[3] = 'F'.code.toByte()
+        img[4] = 2 // ELFCLASS64
+        img[5] = 1 // ELFDATA2LSB
+        img[6] = 1
+        buf.putShort(16, 3) // ET_DYN
+        buf.putShort(18, 183) // EM_AARCH64
+        buf.putInt(20, 1)
+        buf.putLong(24, 0x1000L)
+        buf.putLong(32, 0x40L) // phoff
+        buf.putLong(40, 0x4000L) // shoff
+        buf.putShort(52, 64)
+        buf.putShort(54, 56)
+        buf.putShort(56, 3) // 3 PT_LOADs
+        buf.putShort(58, 64)
+        buf.putShort(60, 6) // 6 section headers
+        buf.putShort(62, 5) // shstrndx
+
+        fun writePhdr64(idx: Int, flags: Int, off: Long, vaddr: Long, sz: Long) {
+            val p = 0x40 + idx * 56
+            buf.putInt(p, 1) // PT_LOAD
+            buf.putInt(p + 4, flags)
+            buf.putLong(p + 8, off)
+            buf.putLong(p + 16, vaddr)
+            buf.putLong(p + 24, vaddr)
+            buf.putLong(p + 32, sz)
+            buf.putLong(p + 40, sz)
+            buf.putLong(p + 48, 0x1000L)
+        }
+        writePhdr64(0, 0x5, 0x1000L, 0x1000L, 0x1000L)
+        writePhdr64(1, 0x4, 0x2000L, 0x2000L, 0x1000L)
+        writePhdr64(2, 0x6, 0x3000L, 0x3000L, 0x1000L)
+
+        var ro = 0x2000
+        fun putCStr(s: String): Long {
+            val start = ro.toLong()
+            val b = s.toByteArray(Charsets.UTF_8)
+            System.arraycopy(b, 0, img, ro, b.size)
+            img[ro + b.size] = 0
+            ro += b.size + 1
+            return start
+        }
+
+        val ztsCxxClass = putCStr("N10__cxxabiv117__class_type_infoE")
+        val ztsPacket = putCStr("6Packet")
+        val ztsLogin = putCStr("11LoginPacket")
+        val ztsPayloadStruct = putCStr("16StartGamePayload")
+        val ztsPayloadPkt = putCStr("N2ll13PayloadPacketI16StartGamePayloadEE")
+        val ztsStartGame = putCStr("15StartGamePacket")
+        val strLoginName = putCStr("LoginPacket")
+        val strStartName = putCStr("StartGamePacket")
+        val strVersion = putCStr("1.21.111")
+        val strStone = putCStr("minecraft:stone")
+        val strSword = putCStr("minecraft:netherite_sword")
+        val strBreeze = putCStr("minecraft:breeze")
+        val strBiome = putCStr("minecraft:cherry_grove")
+        val strAttr = putCStr("minecraft:movement")
+
+        fun encodeAdrp(pc: Long, targetPage: Long, rd: Int): Int {
+            val pageDiff = ((targetPage - (pc and -0x1000L)) shr 12).toInt()
+            val immlo = (pageDiff and 0x3) shl 29
+            val immhi = ((pageDiff ushr 2) and 0x7ffff) shl 5
+            return (0x90000000.toInt()) or immlo or immhi or (rd and 0x1f)
+        }
+        fun encodeAddImm(rd: Int, rn: Int, imm12: Int): Int {
+            return (0x91000000.toInt()) or ((imm12 and 0xfff) shl 10) or ((rn and 0x1f) shl 5) or (rd and 0x1f)
+        }
+        fun encodeBl(pc: Long, target: Long): Int {
+            val deltaWords = ((target - pc) / 4L).toInt()
+            return (0x94000000.toInt()) or (deltaWords and 0x03ffffff)
+        }
+
+        buf.putInt(0x1000, 0xd65f03c0.toInt()) // ret
+        buf.putInt(0x1010, 0x52800000) // mov w0, #0
+        buf.putInt(0x1014, 0xd65f03c0.toInt())
+        buf.putInt(0x1020, 0x320003e0) // LoginPacket::getId -> 1 (ORR W0, WZR, #1)
+        buf.putInt(0x1024, 0xd65f03c0.toInt())
+
+        buf.putInt(0x1030, encodeAdrp(0x1030L, strLoginName and -0x1000L, 0))
+        buf.putInt(0x1034, encodeAddImm(0, 0, (strLoginName and 0xfffL).toInt()))
+        buf.putInt(0x1038, 0x52800161)
+        buf.putInt(0x103c, 0xd65f03c0.toInt())
+
+        buf.putInt(0x1040, 0x52800160) // StartGamePacket::getId -> 11
+        buf.putInt(0x1044, 0xd65f03c0.toInt())
+
+        buf.putInt(0x1050, encodeAdrp(0x1050L, strStartName and -0x1000L, 0))
+        buf.putInt(0x1054, encodeAddImm(0, 0, (strStartName and 0xfffL).toInt()))
+        buf.putInt(0x1058, 0x528001e1)
+        buf.putInt(0x105c, 0xd65f03c0.toInt())
+
+        // 0x1080: BinaryStream::writeUnsignedVarInt (lsr w2, w1, #7)
+        buf.putInt(0x1080, 0x53077c22)
+        buf.putInt(0x1084, 0x39000002)
+        buf.putInt(0x1088, 0xd65f03c0.toInt())
+
+        // 0x10a0: ReadOnlyBinaryStream::getUnsignedVarInt
+        buf.putInt(0x10a0, 0x39400001)
+        buf.putInt(0x10a4, 0x53077c22)
+        buf.putInt(0x10a8, 0x2a0203e0)
+        buf.putInt(0x10ac, 0xd65f03c0.toInt())
+
+        // 0x1100: LoginPacket::write
+        buf.putInt(0x1100, 0xa9bf7bfd.toInt())
+        buf.putInt(0x1104, 0xaa0103e2.toInt())
+        buf.putInt(0x1108, 0xb9401001.toInt())
+        buf.putInt(0x110c, 0xaa0203e0.toInt())
+        buf.putInt(0x1110, encodeBl(0x1110L, 0x1080L))
+        buf.putInt(0x1114, 0xa8c17bfd.toInt())
+        buf.putInt(0x1118, 0xd65f03c0.toInt())
+
+        // 0x1140: LoginPacket::_read
+        buf.putInt(0x1140, 0xa9bf7bfd.toInt())
+        buf.putInt(0x1144, 0xaa0103e0.toInt())
+        buf.putInt(0x1148, encodeBl(0x1148L, 0x10a0L))
+        buf.putInt(0x114c, 0xa8c17bfd.toInt())
+        buf.putInt(0x1150, 0xd65f03c0.toInt())
+
+        // 0x1180: StartGamePacket::writeWithCtx
+        buf.putInt(0x1180, 0xa9bf7bfd.toInt())
+        buf.putInt(0x1184, 0xb9401801.toInt())
+        buf.putInt(0x1188, 0xaa0103e0.toInt())
+        buf.putInt(0x118c, encodeBl(0x118cL, 0x1080L))
+        buf.putInt(0x1190, 0xa8c17bfd.toInt())
+        buf.putInt(0x1194, 0xd65f03c0.toInt())
+
+        // 0x11c0: StartGamePacket::_readWithCtx
+        buf.putInt(0x11c0, 0xa9bf7bfd.toInt())
+        buf.putInt(0x11c4, 0xaa0103e0.toInt())
+        buf.putInt(0x11c8, encodeBl(0x11c8L, 0x10a0L))
+        buf.putInt(0x11cc, 0xa8c17bfd.toInt())
+        buf.putInt(0x11d0, 0xd65f03c0.toInt())
+
+        var pc = 0x1200L
+        buf.putInt(pc.toInt(), 0xa9bf7bfd.toInt())
+        pc += 4
+        for (sAddr in listOf(strVersion, strStone, strSword, strBreeze, strBiome, strAttr)) {
+            buf.putInt(pc.toInt(), encodeAdrp(pc, sAddr and -0x1000L, 0))
+            pc += 4
+            buf.putInt(pc.toInt(), encodeAddImm(0, 0, (sAddr and 0xfffL).toInt()))
+            pc += 4
+        }
+        buf.putInt(pc.toInt(), 0xa8c17bfd.toInt())
+        pc += 4
+        buf.putInt(pc.toInt(), 0xd65f03c0.toInt())
+
+        // .eh_frame at 0x2800
+        buf.putInt(0x2800, 16)
+        buf.putInt(0x2804, 0)
+        val cieBytes = byteArrayOf(1, 'z'.code.toByte(), 'R'.code.toByte(), 0, 4, 0x78, 30, 1, 0x1b, 0, 0, 0)
+        System.arraycopy(cieBytes, 0, img, 0x2808, cieBytes.size)
+        buf.putInt(0x2814, 16)
+        buf.putInt(0x2818, 0x2818 - 0x2800)
+        buf.putInt(0x281c, (0x1100 - 0x281c))
+        buf.putInt(0x2820, 0x1c)
+
+        // .data.rel.ro RTTI + vtables at 0x3000
+        val fakeCxxVptr = 0x3000L
+        buf.putLong(0x3000, 0x1000L)
+        val rttiPacket = 0x3020L
+        buf.putLong(0x3020, fakeCxxVptr)
+        buf.putLong(0x3028, ztsPacket)
+        val rttiLogin = 0x3040L
+        buf.putLong(0x3040, fakeCxxVptr)
+        buf.putLong(0x3048, ztsLogin)
+        buf.putLong(0x3050, rttiPacket)
+        buf.putLong(0x3060, fakeCxxVptr)
+        buf.putLong(0x3068, ztsPayloadStruct)
+        val rttiPayloadPkt = 0x3080L
+        buf.putLong(0x3080, fakeCxxVptr)
+        buf.putLong(0x3088, ztsPayloadPkt)
+        buf.putLong(0x3090, rttiPacket)
+        val rttiStartGame = 0x30a0L
+        buf.putLong(0x30a0, fakeCxxVptr)
+        buf.putLong(0x30a8, ztsStartGame)
+        buf.putLong(0x30b0, rttiPayloadPkt)
+        buf.putLong(0x30c0, fakeCxxVptr)
+        buf.putLong(0x30c8, ztsCxxClass)
+
+        fun writeVt64(base: Int, rtti: Long, slots: LongArray) {
+            buf.putLong(base, 0L)
+            buf.putLong(base + 8, rtti)
+            for (i in slots.indices) {
+                buf.putLong(base + 16 + i * 8, slots[i])
+            }
+        }
+        writeVt64(0x3100, rttiPacket, longArrayOf(0x1000, 0x1000, 0x1010, 0x1010, 0x1010, 0x1010, 0x1010, 0x1010))
+        writeVt64(0x3180, rttiLogin, longArrayOf(0x1000, 0x1000, 0x1020, 0x1030, 0x1010, 0x1100, 0x1010, 0x1140))
+        writeVt64(0x3200, rttiStartGame, longArrayOf(0x1000, 0x1000, 0x1040, 0x1050, 0x1180, 0x1010, 0x11c0, 0x1010))
+
+        // Section headers at 0x4000 + .shstrtab at 0x4300
+        val shstr = StringTableBuilder()
+        shstr.add("")
+        val nmText = shstr.add(".text")
+        val nmRo = shstr.add(".rodata")
+        val nmEh = shstr.add(".eh_frame")
+        val nmDrr = shstr.add(".data.rel.ro")
+        val nmShstr = shstr.add(".shstrtab")
+        val shstrBytes = shstr.toByteArray()
+        System.arraycopy(shstrBytes, 0, img, 0x4300, shstrBytes.size)
+
+        fun writeShdr64(idx: Int, name: Int, type: Int, flags: Long, vaddr: Long, off: Long, sz: Long) {
+            val s = 0x4000 + idx * 64
+            buf.putInt(s, name)
+            buf.putInt(s + 4, type)
+            buf.putLong(s + 8, flags)
+            buf.putLong(s + 16, vaddr)
+            buf.putLong(s + 24, off)
+            buf.putLong(s + 32, sz)
+        }
+        writeShdr64(1, nmText, 1, 0x6L, 0x1000L, 0x1000L, 0x0400L)
+        writeShdr64(2, nmRo, 1, 0x2L, 0x2000L, 0x2000L, 0x0400L)
+        writeShdr64(3, nmEh, 1, 0x2L, 0x2800L, 0x2800L, 0x0040L)
+        writeShdr64(4, nmDrr, 1, 0x3L, 0x3000L, 0x3000L, 0x0400L)
+        writeShdr64(5, nmShstr, 3, 0x0L, 0L, 0x4300L, shstrBytes.size.toLong())
+
+        return img
     }
 }

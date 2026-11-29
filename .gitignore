@@ -1,6 +1,9 @@
 .gradle/
 build/
 app/build/
+app/src/main/jniLibs/
+rust/mcpe_ghidra_rust/target/
+rust/mcpe_ghidra_rust/Cargo.lock
 local.properties
 .idea/
 *.iml

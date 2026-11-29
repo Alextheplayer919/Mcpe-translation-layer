@@ -1,64 +1,60 @@
-# MCPE 0.15.10 APK & `libminecraftpe.so` Reverse-Engineering Extractor
+# MCPE `0.15.10` & Bedrock `1.21.111` — Ghidra 12.2 + Rust RE Studio (`.apk`)
 
-An Android application (`.apk`) that unpacks a local **Minecraft Pocket Edition 0.15.10 APK** (or raw `libminecraftpe.so`), parses its `armeabi-v7a` 32-bit ARM/Thumb-2 ELF binary, reverse-engineers everything essential to power a **1.21.111 ↔ 0.15.10 protocol translation layer**, and exports it into a structured `.json` file.
+An on-device Android application (`io.mcpe.extractor`, **v2.0.0**) that unpacks **both** legacy **Minecraft Pocket Edition `0.15.10`** (`armeabi-v7a`, Protocol `84`) **and** modern stripped **Minecraft Bedrock `1.21.111`** (`arm64-v8a` / `armeabi-v7a`, Protocol `844`), embeds a **100% pure-Rust Ghidra 12.2 SLEIGH + P-Code + C++ Decompiler (`libmcpe_ghidra_rust.so`)**, deciphers everything required to build a **`0.15.10` ↔ `1.21.111` translation layer**, and includes an interactive **On-Device Ghidra 12.2 Inspector UI**.
 
 ---
 
-## Features
+## Architecture & Stripped `1.21.111` Deciphering Passes
 
-1. **Local APK & Asset Unpacker (`ApkExtractor` + `AxmlParser`)**
-   - Reads any local `0.15.10` `.apk` (or `.so`) directly on Android via the Storage Access Framework.
-   - Parses compiled Binary `AndroidManifest.xml` (`packageName`, `versionName`, `versionCode`, SDK levels).
-   - Extracts `lib/armeabi-v7a/libminecraftpe.so` (with SHA-256 verification) and `assets/lang/en_US.lang` (`tile.*`, `item.*`, `entity.*`, `enchantment.*`, `potion.*`, `biome.*` localization keys).
+Starting in Bedrock `1.21.10+`, Mojang stripped `.dynsym` game symbols from `libminecraftpe.so`. To decipher `1.21.111` (`~180 MB` `arm64-v8a`) on an Android phone without exhausting RAM, `rust/mcpe_ghidra_rust` combines zero-copy `memmap2` + parallel `rayon` passes with **windowed symbol-hydrated Ghidra 12.2 decompilation**:
 
-2. **ELF32 / ELF64 Memory-Mapped Parser (`ElfBinary`)**
-   - Uses `FileChannel` read-only memory mapping so multi-megabyte `.so` binaries run smoothly on mobile devices without `OutOfMemoryError`.
-   - Parses Program Headers (`PT_LOAD` virtual-address-to-file-offset translation), Section Headers, `.dynsym` / `.symtab`, `.dynamic` (`DT_NEEDED`), `R_ARM_*` relocations (`.rel.dyn`, `.rel.plt`), and decodes ARM `.plt` jump stubs back to their C++ symbols.
+1. **Pure-Rust Ghidra 12.2 Engine (`ghidra-decompiler` / Reverse++)**
+   - Compiles directly for `arm64-v8a`, `armeabi-v7a`, and `x86_64` via Android NDK 27 (`16 KB` page-aligned for Android 15+) with embedded SLEIGH `.sla` specs (`AARCH64:LE:64:v8A:default` & `ARM:LE:32:v8:default`) and zero Java/Swing or external C++ runtime dependencies.
+   - Hydrates bounded code windows (`< 1 MB` RAM per function) with recovered RTTI class/method symbols, `.plt` imports, and `.rodata` string comments before lifting to Ghidra P-code and C++ pseudocode.
 
-3. **Pure-Kotlin Itanium C++ ABI Demangler (`ItaniumDemangler`)**
-   - Demangles `_Z...` GCC/Clang NDK symbols including nested namespaces/classes, `const` methods, templates, standard library substitutions, numbered back-references (`S_`, `S0_`, ...), constructors/destructors, RTTI (`_ZTI*`, `_ZTS*`), and vtables (`_ZTV*`).
+2. **Stripped Itanium C++ ABI RTTI & Vtable Reconstruction (`rtti_vtables.rs`)**
+   - Scans `.rodata` and `.data.rel.ro` (supporting standard `.rela.dyn`, Android `APS2` SLEB128 packed relocations, and `SHT_RELR` implicit addends) to recover `_ZTS*` type names, `_ZTI*` (`__class_type_info`, `__si_class_type_info`, `__vmi_class_type_info`) inheritance graphs, and all virtual method tables even when `.dynsym` contains zero game symbols.
 
-4. **VTable & RTTI Inheritance Reconstructor (`VtableAnalyzer`)**
-   - Reconstructs virtual method tables (`_ZTV*`) and single-inheritance parent classes (`__si_class_type_info`) across all `Packet` classes, `NetEventCallback`, `BinaryStream`, `Block`, `Item`, `Entity`, and NBT `Tag` types.
+3. **`.eh_frame` DWARF Unwind Function Table (`elf_mapper.rs`)**
+   - Parses `.eh_frame` / `.eh_frame_hdr` CIE & FDE records to recover exact `[start_vaddr, end_vaddr)` bounds for stripped AArch64 functions.
 
-5. **Thumb-2 & ARM32 Disassembler + Wire Layout Decompiler (`ThumbArmDecompiler`)**
-   - Evaluates `Packet::getId() const` to extract exact numeric wire Packet IDs (`0x8f`..`0xd0` / Protocol 84).
-   - Symbolically tracks `this` (`r0`) and `BinaryStream&` (`r1`) across `Packet::write(BinaryStream&)` and `Packet::read(BinaryStream&)`, recovering:
-     - Ordered wire serialization/deserialization calls (`UnsignedVarInt`, `ZigZagVarInt`, `Byte`, `Bool`, `Int16`, `Int32BE`, `Int64`, `Float32`, `McpeString`, `Vec3`, `BlockPos`, `UUID`, `ItemInstance`, `SynchedEntityData`, etc.)
-     - Accessed `Packet` struct member offsets (`this->field_0x...`)
-     - PC-relative `.rodata` string literals (`ldr rX, [pc, #imm]` + `add rX, pc`)
-     - Readable C++-style pseudocode + annotated Thumb-2/ARM32 disassembly
+4. **Protocol `844` Dynamic Packet Calibration & `BinaryStream` Fingerprinting (`bedrock_121111.rs`)**
+   - Dynamically votes across all `Packet` subclasses to locate `getId() const`, `getName() const`, `write(...)`, and `_read(...)` virtual slots.
+   - Evaluates AArch64 `MOVZ`/`MOVN`/`MOVK` & ARMv8 logical bitmask immediates (`ORR W0, WZR, #imm`) + `ADRP + ADD` string views to recover `MinecraftPacketIds` (`1..328`).
+   - Cross-packet call-frequency analysis + instruction-shape inspection (`LSR #7` VarInt loops, zig-zag `ASR #31/#63`, IEEE-754 `FMOV`/FP loads) automatically fingerprints stripped `BinaryStream::write*` and `ReadOnlyBinaryStream::get*` wire helpers before Ghidra decompiles packet codecs.
 
-6. **Streaming JSON Exporter (`JsonStreamWriter`)**
-   - Streams the entire reverse-engineered specification to disk and lets you **Save JSON to Device** or **Share JSON** directly from Android.
+5. **`cereal::ReflectionCtx` & `PayloadPacket<TPayload>` Schema Harvesting**
+   - Detects modern Cereal-serialized packets (`StartGamePacket`, `TextPacket`, `SubChunkPacket`, `CameraInstructionPacket`, `UnlockedRecipesPacket`, etc.), links `PayloadPacket<T>` adapters to their `*Payload` structs, and harvests reflected `.rodata` field names & Ghidra-decompiled codecs.
+
+6. **Parallel ARM64 `ADRP + ADD` Xrefs & `"minecraft:*"` Registries (`arm64_analyzer.rs`)**
+   - Scans `.text` in parallel across CPU cores to link `"minecraft:*"` identifiers in `.rodata` to their initializer functions, classifying Blocks, BlockState properties, Items, Entities (`Actor`s), `SharedAttributes`, and Biomes alongside modern `assets/resource_packs/vanilla/*` JSONs.
+
+7. **On-Device Ghidra 12.2 Interactive Inspector (`MainActivity.kt`)**
+   - Switch to the **Ghidra Inspector** tab on your phone to search any recovered RTTI class, browse its inheritance chain & virtual slots, and view live **Ghidra 12.2 C++ Pseudocode**, **SLEIGH Assembly**, and **P-Code IR / Xrefs** for both `1.21.111` (`AArch64`) and `0.15.10` (`Thumb-2`).
+
+---
+
+## Exported Multi-JSON Bundles
+
+- **MCPE `0.15.10` (`mcpe_0.15.10_re_bundle.zip`)**: 7 domain-split JSON files (`00_manifest_and_apk.json` .. `06_vtables_and_symbols.json`).
+- **Bedrock `1.21.111` (`mcpe_1.21.111_re_bundle.zip`)**: 8 domain-split JSON files:
+  - `00_manifest_and_apk.json` — Manifest, `arm64-v8a` ELF64 & `.eh_frame`/RTTI stats, `en_US.lang`, asset definitions index
+  - `01_classes_dex.json` — Multi-DEX (`classes*.dex`) Java classes & JNI native symbol bindings
+  - `02_protocol_and_packets.json` — Protocol `844` packet IDs, dynamic vtable calibration, fingerprinted `BinaryStream` helpers & Ghidra 12.2 decompiled packet codecs
+  - `03_blocks_and_world.json` — `"minecraft:*"` blocks, block states, `BlockActor` classes, `SubChunk`/`LevelChunk` Ghidra decompilations & vanilla JSONs
+  - `04_items_and_inventory.json` — `"minecraft:*"` items, `ItemStackRequest` / `InventoryTransaction` Ghidra decompilations & item JSONs
+  - `05_entities_and_movement.json` — `"minecraft:*"` entities, `SharedAttributes`, Biomes & `PlayerAuthInputPacket` / `SynchedActorData` Ghidra decompilations
+  - `06_vtables_and_symbols.json` — All recovered stripped Itanium RTTI class hierarchies, `.data.rel.ro` vtables & `.dynsym` symbols
+  - `07_cereal_and_ghidra_ir.json` — `cereal::ReflectionCtx` / `*Payload` reflected packet schemas & Ghidra 12.2 SLEIGH/P-code metadata
 
 ---
 
 ## Getting the Installable `.apk`
 
-Every push runs the [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) GitHub Actions workflow, which:
-1. Runs the JVM unit test suite (`gradle testDebugUnitTest`) against a synthetic `armeabi-v7a` MCPE 0.15.10 APK.
-2. Compiles installable APKs and uploads them as workflow artifacts:
-   - `mcpe-0.15.10-re-extractor-debug-apk` (`app-debug.apk`)
-   - `mcpe-0.15.10-re-extractor-release-apk` (`app-release.apk`)
-
-To build locally with Gradle 8.7 + JDK 17 + Android SDK 34:
-```bash
-gradle testDebugUnitTest assembleDebug
-```
-
----
-
-## Exported Multi-JSON Bundle (`mcpe_0.15.10_re_bundle.zip`)
-
-In **v1.2.1**, the Android app exports **7 cleanly separated domain JSON files** inside `mcpe_0.15.10_re_bundle.zip` so each subsystem has its own focused file:
-
-| File | Contents |
-|---|---|
-| `00_manifest_and_apk.json` | Bundle index + byte sizes, `AndroidManifest.xml` metadata, `assets/loc/en_US-pocket.lang` localizations, asset inventory & ELF32 header/sections |
-| `01_classes_dex.json` | `classes.dex` Dalvik bytecode classes, static constant values, `com.mojang.minecraftpe.*` bytecode strings/calls & Java↔`libminecraftpe.so` JNI native bridge |
-| `02_protocol_and_packets.json` | Protocol 84 / RakNet 7 (`0xFE` wrapper + raw `0x01..0x41` IDs), all 65 packet wire read/write schemas, `PacketUtil`, NBT I/O & offline JWT `ConnectionRequest` codecs |
-| `03_blocks_and_world.json` | Paired numeric Block/BlockEntity/Biome IDs, `Block::m*` property tables, AABB/collision, `LevelChunk` 16×16×128 serialization, block/world packets & embedded `vanilla/blocks.json` |
-| `04_items_and_inventory.json` | Paired numeric Item IDs (`rawCtorId + 256`), `ItemInstance` wire codec, linked hotbar & container window IDs (`0x00`, `0x78`, `0x79`, `0x7A`), crafting/furnace, inventory packets & `vanilla/items.json` |
-| `05_entities_and_movement.json` | Paired `EntityType` IDs, `SynchedEntityData` metadata keys & wire codec, `SharedAttributes`, `Entity`/`Mob`/`Player` movement physics & eye-height (`1.62f`) constants, movement/entity packets |
-| `06_vtables_and_symbols.json` | Reconstructed C++ `_ZTV*` virtual method tables and complete 49k demangled ELF symbol & file-offset directory |
+Every push runs [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml), which:
+1. Runs `cargo test` on `rust/mcpe_ghidra_rust` (stripped ARM64 `1.21.111` RTTI, `.eh_frame`, Protocol `844`, Cereal & Ghidra 12.2 decompilation).
+2. Cross-compiles `libmcpe_ghidra_rust.so` for Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) + Linux host JNI.
+3. Runs `gradle testDebugUnitTest` (verifying both `0.15.10` and `1.21.111` + live Ghidra JNI Inspector end-to-end).
+4. Uploads installable APKs:
+   - `mcpe-0.15.10-and-1.21.111-ghidra-re-debug-apk` (`app-debug.apk`)
+   - `mcpe-0.15.10-and-1.21.111-ghidra-re-release-apk` (`app-release.apk`)
