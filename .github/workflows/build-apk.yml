@@ -12,6 +12,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -443,7 +443,7 @@ impl MappedElf {
         for s in &self.sections {
             if s.sh_type != SHT_NOBITS
                 && s.size > 0
-                && (s.name.startsWith_rodata() || ((s.flags & 0x2) != 0 && (s.flags & 0x5) == 0))
+                && (s.name.starts_with(".rodata") || ((s.flags & 0x2) != 0 && (s.flags & 0x5) == 0))
             {
                 let off = s.file_offset as usize;
                 let len = (s.size as usize).min(self.bytes().len().saturating_sub(off));
@@ -684,38 +684,51 @@ impl MappedElf {
         }
 
         if let Some(str_off) = dt_strtab {
-            let data = self.bytes();
-            let str_end = str_off.saturating_add(dt_strsz).min(data.len());
-            if str_off < str_end {
-                let str_slice = &data[str_off..str_end];
-                for &(tag, val) in &dyn_entries {
-                    if tag == DT_SONAME {
-                        self.soname = read_cstr_from_slice(str_slice, val as usize);
-                    } else if tag == DT_NEEDED {
-                        if let Some(lib) = read_cstr_from_slice(str_slice, val as usize) {
-                            self.needed_libs.push(lib);
-                        }
-                    }
-                }
-                if !parsed_dynsym {
-                    if let Some(sym_off) = dt_symtab {
-                        // When section headers are stripped, .dynstr usually immediately follows .dynsym
-                        let est_size = if str_off > sym_off {
-                            str_off - sym_off
-                        } else {
-                            0
-                        };
-                        if est_size > 0 {
-                            let syms = self.read_symtab_range(sym_off, est_size, str_off, str_end - str_off);
-                            self.dynsyms = syms.clone();
-                            for sym in syms {
-                                if sym.vaddr != 0 && !sym.name.is_empty() && !sym.name.starts_with('$') {
-                                    let idx = self.all_symbols.len();
-                                    self.symbol_by_vaddr.entry(sym.vaddr).or_insert(idx);
-                                    self.all_symbols.push(sym);
-                                }
+            let (found_soname, found_libs, est_sym_range) = {
+                let data = self.backing.as_slice();
+                let str_end = str_off.saturating_add(dt_strsz).min(data.len());
+                if str_off < str_end {
+                    let str_slice = &data[str_off..str_end];
+                    let mut soname_opt = None;
+                    let mut libs = Vec::new();
+                    for &(tag, val) in &dyn_entries {
+                        if tag == DT_SONAME {
+                            soname_opt = read_cstr_from_slice(str_slice, val as usize);
+                        } else if tag == DT_NEEDED {
+                            if let Some(lib) = read_cstr_from_slice(str_slice, val as usize) {
+                                libs.push(lib);
                             }
                         }
+                    }
+                    let sym_r = if !parsed_dynsym {
+                        dt_symtab.and_then(|sym_off| {
+                            if str_off > sym_off {
+                                Some((sym_off, str_off - sym_off, str_off, str_end - str_off))
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    (soname_opt, libs, sym_r)
+                } else {
+                    (None, Vec::new(), None)
+                }
+            };
+
+            if found_soname.is_some() {
+                self.soname = found_soname;
+            }
+            self.needed_libs.extend(found_libs);
+            if let Some((sym_off, est_size, s_off, s_len)) = est_sym_range {
+                let syms = self.read_symtab_range(sym_off, est_size, s_off, s_len);
+                self.dynsyms = syms.clone();
+                for sym in syms {
+                    if sym.vaddr != 0 && !sym.name.is_empty() && !sym.name.starts_with('$') {
+                        let idx = self.all_symbols.len();
+                        self.symbol_by_vaddr.entry(sym.vaddr).or_insert(idx);
+                        self.all_symbols.push(sym);
                     }
                 }
             }
@@ -1069,76 +1082,82 @@ impl MappedElf {
             })
             .collect();
 
-        let data = self.bytes();
-        for (sec_vaddr, sec_off, sec_len) in plt_secs {
-            if self.machine == EM_AARCH64 {
-                // Scan 4-byte aligned for AArch64 PLT sequences:
-                // [optional BTI c = 0xd503245f]
-                // ADRP x16, page
-                // LDR  x17, [x16, #imm12]
-                let mut pos = 0usize;
-                while pos + 12 <= sec_len {
-                    let stub_vaddr = sec_vaddr + pos as u64;
-                    let w0 = read_u32_le(data, sec_off + pos).unwrap_or(0);
-                    let (adrp_pc, adrp_insn, ldr_insn) = if w0 == 0xd503_245f && pos + 16 <= sec_len {
-                        (
-                            stub_vaddr + 4,
-                            read_u32_le(data, sec_off + pos + 4).unwrap_or(0),
-                            read_u32_le(data, sec_off + pos + 8).unwrap_or(0),
-                        )
-                    } else {
-                        (
-                            stub_vaddr,
-                            w0,
-                            read_u32_le(data, sec_off + pos + 4).unwrap_or(0),
-                        )
-                    };
+        let mut new_stubs: Vec<(u64, String)> = Vec::new();
+        {
+            let data = self.backing.as_slice();
+            for (sec_vaddr, sec_off, sec_len) in plt_secs {
+                if self.machine == EM_AARCH64 {
+                    // Scan 4-byte aligned for AArch64 PLT sequences:
+                    // [optional BTI c = 0xd503245f]
+                    // ADRP x16, page
+                    // LDR  x17, [x16, #imm12]
+                    let mut pos = 0usize;
+                    while pos + 12 <= sec_len {
+                        let stub_vaddr = sec_vaddr + pos as u64;
+                        let w0 = read_u32_le(data, sec_off + pos).unwrap_or(0);
+                        let (adrp_pc, adrp_insn, ldr_insn) = if w0 == 0xd503_245f && pos + 16 <= sec_len {
+                            (
+                                stub_vaddr + 4,
+                                read_u32_le(data, sec_off + pos + 4).unwrap_or(0),
+                                read_u32_le(data, sec_off + pos + 8).unwrap_or(0),
+                            )
+                        } else {
+                            (
+                                stub_vaddr,
+                                w0,
+                                read_u32_le(data, sec_off + pos + 4).unwrap_or(0),
+                            )
+                        };
 
-                    if (adrp_insn & 0x9f00_001f) == 0x9000_0010
-                        && (ldr_insn & 0xffc0_03ff) == 0xf940_0211
-                    {
-                        let immlo = ((adrp_insn >> 29) & 0x3) as i64;
-                        let immhi = (((adrp_insn >> 5) & 0x7ffff) as i32) << 13 >> 11;
-                        let page_delta = ((immhi as i64) | immlo) << 12;
-                        let page = ((adrp_pc & !0xfff) as i64).wrapping_add(page_delta) as u64;
-                        let ldr_off = (((ldr_insn >> 10) & 0xfff) as u64) * 8;
-                        let got_vaddr = page.wrapping_add(ldr_off);
-                        if let Some((sym_name, _)) = self.relocation_symbol_at(got_vaddr) {
-                            let sym_owned = sym_name.to_string();
-                            self.plt_stubs.insert(stub_vaddr, sym_owned.clone());
-                            if w0 == 0xd503_245f {
-                                self.plt_stubs.insert(stub_vaddr + 4, sym_owned);
+                        if (adrp_insn & 0x9f00_001f) == 0x9000_0010
+                            && (ldr_insn & 0xffc0_03ff) == 0xf940_0211
+                        {
+                            let immlo = ((adrp_insn >> 29) & 0x3) as i64;
+                            let immhi = (((adrp_insn >> 5) & 0x7ffff) as i32) << 13 >> 11;
+                            let page_delta = ((immhi as i64) | immlo) << 12;
+                            let page = ((adrp_pc & !0xfff) as i64).wrapping_add(page_delta) as u64;
+                            let ldr_off = (((ldr_insn >> 10) & 0xfff) as u64) * 8;
+                            let got_vaddr = page.wrapping_add(ldr_off);
+                            if let Some((sym_name, _)) = self.relocation_symbol_at(got_vaddr) {
+                                let sym_owned = sym_name.to_string();
+                                new_stubs.push((stub_vaddr, sym_owned.clone()));
+                                if w0 == 0xd503_245f {
+                                    new_stubs.push((stub_vaddr + 4, sym_owned));
+                                }
+                                pos += 16;
+                                continue;
                             }
-                            pos += 16;
-                            continue;
                         }
+                        pos += 4;
                     }
-                    pos += 4;
-                }
-            } else if self.machine == EM_ARM {
-                let mut pos = 0usize;
-                while pos + 12 <= sec_len {
-                    let stub_vaddr = sec_vaddr + pos as u64;
-                    let i0 = read_u32_le(data, sec_off + pos).unwrap_or(0);
-                    let i1 = read_u32_le(data, sec_off + pos + 4).unwrap_or(0);
-                    let i2 = read_u32_le(data, sec_off + pos + 8).unwrap_or(0);
-                    if (i0 & 0xfff0_f000) == 0xe280_c000
-                        && (i1 & 0xfff0_f000) == 0xe28c_c000
-                        && (i2 & 0xfff0_f000) == 0xe5bc_f000
-                    {
-                        let add0 = arm_expand_imm(i0 & 0xfff);
-                        let add1 = arm_expand_imm(i1 & 0xfff);
-                        let off2 = (i2 & 0xfff) as u64;
-                        let got_vaddr = (stub_vaddr + 8).wrapping_add(add0).wrapping_add(add1).wrapping_add(off2);
-                        if let Some((sym_name, _)) = self.relocation_symbol_at(got_vaddr) {
-                            self.plt_stubs.insert(stub_vaddr, sym_name.to_string());
-                            pos += 12;
-                            continue;
+                } else if self.machine == EM_ARM {
+                    let mut pos = 0usize;
+                    while pos + 12 <= sec_len {
+                        let stub_vaddr = sec_vaddr + pos as u64;
+                        let i0 = read_u32_le(data, sec_off + pos).unwrap_or(0);
+                        let i1 = read_u32_le(data, sec_off + pos + 4).unwrap_or(0);
+                        let i2 = read_u32_le(data, sec_off + pos + 8).unwrap_or(0);
+                        if (i0 & 0xfff0_f000) == 0xe280_c000
+                            && (i1 & 0xfff0_f000) == 0xe28c_c000
+                            && (i2 & 0xfff0_f000) == 0xe5bc_f000
+                        {
+                            let add0 = arm_expand_imm(i0 & 0xfff);
+                            let add1 = arm_expand_imm(i1 & 0xfff);
+                            let off2 = (i2 & 0xfff) as u64;
+                            let got_vaddr = (stub_vaddr + 8).wrapping_add(add0).wrapping_add(add1).wrapping_add(off2);
+                            if let Some((sym_name, _)) = self.relocation_symbol_at(got_vaddr) {
+                                new_stubs.push((stub_vaddr, sym_name.to_string()));
+                                pos += 12;
+                                continue;
+                            }
                         }
+                        pos += 4;
                     }
-                    pos += 4;
                 }
             }
+        }
+        for (addr, sym) in new_stubs {
+            self.plt_stubs.insert(addr, sym);
         }
     }
 
@@ -1179,7 +1198,7 @@ impl MappedElf {
             return;
         };
 
-        let data = self.bytes();
+        let data = self.backing.as_slice();
         let end_off = start_off.saturating_add(max_len).min(data.len());
         let mut cie_encodings: HashMap<usize, u8> = HashMap::new();
         let mut pos = start_off;
@@ -1286,20 +1305,10 @@ impl MappedElf {
     }
 }
 
-trait StrExt {
-    fn startsWith_rodata(&self) -> bool;
-}
-
-impl StrExt for str {
-    fn startsWith_rodata(&self) -> bool {
-        self.starts_with(".rodata")
-    }
-}
-
 pub fn demangle_symbol(mangled: &str) -> String {
     if mangled.starts_with("_Z") || mangled.starts_with("__Z") {
         if let Ok(sym) = cpp_demangle::Symbol::new(mangled) {
-            if let Ok(text) = sym.demangle(&cpp_demangle::DemangleOptions::default()) {
+            if let Ok(text) = sym.demangle() {
                 return text;
             }
         }
@@ -1317,7 +1326,7 @@ pub fn demangle_type_name(raw_zts_name: &str) -> Option<String> {
         format!("_ZTS{raw_zts_name}")
     };
     let sym = cpp_demangle::Symbol::new(&sym_name).ok()?;
-    let demangled = sym.demangle(&cpp_demangle::DemangleOptions::default()).ok()?;
+    let demangled = sym.demangle().ok()?;
     let cleaned = demangled
         .strip_prefix("typeinfo name for ")
         .unwrap_or(&demangled)
