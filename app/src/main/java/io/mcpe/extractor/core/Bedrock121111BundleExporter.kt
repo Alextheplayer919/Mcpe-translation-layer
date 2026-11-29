@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream
  *    stripped Itanium RTTI/vtable recovery, `.eh_frame`, `ADRP+ADD` xrefs, `BinaryStream` fingerprinting,
  *    and `cereal::ReflectionCtx` schema harvesting),
  *  - `DexParser` (`classes*.dex` multi-DEX Dalvik bytecode & JNI bridge analysis),
- *  - `ApkExtractor` (`AndroidManifest.xml`, `en_US.lang`, `assets/resource_packs/vanilla/*`, `definitions/*`),
+ *  - `ApkExtractor` (`AndroidManifest.xml`, `en_US.lang`, `assets/resource_packs/vanilla/`, `definitions/`),
  * into an 8-file domain-split `.zip` bundle (`00`..`07`).
  */
 object Bedrock121111BundleExporter {
