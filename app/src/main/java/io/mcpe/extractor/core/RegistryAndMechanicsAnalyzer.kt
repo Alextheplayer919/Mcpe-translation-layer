@@ -252,7 +252,7 @@ object RegistryAndMechanicsAnalyzer {
                                         .substringBefore(",")
                                         .substringBefore(">")
                                         .trim()
-                                    val hasStrArg = mangled.contains("PKc") || mangled.contains("Ss")
+                                    val hasStrArg = mangled.contains("Kc") || mangled.contains("Ss")
                                     val directName = if (hasStrArg) (resolveStringArg(regs[0]) ?: recentBlockString) else null
                                     val directId = if (hasStrArg) resolveIntArg(regs[1]) else null
                                     val fallbackZeroArg = if (!hasStrArg) inspectZeroArgBlockOrItemCtor(elf, subCls) else null
@@ -280,7 +280,7 @@ object RegistryAndMechanicsAnalyzer {
                                         .substringBefore(",")
                                         .substringBefore(">")
                                         .trim()
-                                    val hasStrArg = mangled.contains("PKc") || mangled.contains("Ss")
+                                    val hasStrArg = mangled.contains("Kc") || mangled.contains("Ss")
                                     val directName = if (hasStrArg) (resolveStringArg(regs[0]) ?: recentBlockString) else null
                                     val directRawId = if (hasStrArg) resolveIntArg(regs[1]) else null
                                     val fallbackZeroArg = if (!hasStrArg) inspectZeroArgBlockOrItemCtor(elf, subCls) else null
