@@ -104,6 +104,20 @@ class JsonStreamWriter(
         return this
     }
 
+    fun value(v: Float?): JsonStreamWriter {
+        if (v == null || !v.isFinite()) return nullValue()
+        beforeValue()
+        out.write(v.toString())
+        return this
+    }
+
+    fun value(v: Double?): JsonStreamWriter {
+        if (v == null || !v.isFinite()) return nullValue()
+        beforeValue()
+        out.write(v.toString())
+        return this
+    }
+
     fun anyValue(v: Any?): JsonStreamWriter {
         return when (v) {
             null -> nullValue()
@@ -111,6 +125,8 @@ class JsonStreamWriter(
             is Int -> value(v)
             is Long -> value(v)
             is Boolean -> value(v)
+            is Float -> value(v)
+            is Double -> value(v)
             is Number -> {
                 beforeValue()
                 out.write(v.toString())
@@ -118,6 +134,118 @@ class JsonStreamWriter(
             }
             else -> value(v.toString())
         }
+    }
+
+    /**
+     * Strips Mojang C-style comments + trailing commas from bundled APK JSON assets
+     * (like vanilla/blocks.json and items.json) and writes them as native JSON if valid,
+     * falling back to an escaped JSON string if non-standard.
+     */
+    fun rawJsonOrStringValue(rawText: String?): JsonStreamWriter {
+        if (rawText == null) return nullValue()
+        val sanitized = sanitizeRelaxedJson(rawText)
+        if (sanitized != null) {
+            beforeValue()
+            out.write(sanitized)
+            return this
+        }
+        return value(rawText)
+    }
+
+    private fun sanitizeRelaxedJson(input: String): String? {
+        val trimmed = input.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty() || (trimmed[0] != '{' && trimmed[0] != '[')) return null
+
+        // Pass 1: strip // line comments and /* block comments */ outside string literals
+        val noComments = StringBuilder(trimmed.length)
+        var i = 0
+        var inStr = false
+        while (i < trimmed.length) {
+            val c = trimmed[i]
+            if (inStr) {
+                noComments.append(c)
+                if (c == '\\' && i + 1 < trimmed.length) {
+                    noComments.append(trimmed[i + 1])
+                    i += 2
+                    continue
+                } else if (c == '"') {
+                    inStr = false
+                }
+                i++
+            } else {
+                if (c == '"') {
+                    inStr = true
+                    noComments.append(c)
+                    i++
+                } else if (c == '/' && i + 1 < trimmed.length && trimmed[i + 1] == '/') {
+                    i += 2
+                    while (i < trimmed.length && trimmed[i] != '\n') i++
+                } else if (c == '/' && i + 1 < trimmed.length && trimmed[i + 1] == '*') {
+                    i += 2
+                    while (i + 1 < trimmed.length && !(trimmed[i] == '*' && trimmed[i + 1] == '/')) i++
+                    i += 2
+                } else {
+                    noComments.append(c)
+                    i++
+                }
+            }
+        }
+        if (inStr) return null
+
+        // Pass 2: strip trailing commas before '}' or ']' and check bracket balance
+        val clean = StringBuilder(noComments.length)
+        val bracketStack = ArrayList<Char>()
+        var j = 0
+        inStr = false
+        while (j < noComments.length) {
+            val c = noComments[j]
+            if (inStr) {
+                if (c.code < 0x20) {
+                    clean.append(String.format("\\u%04x", c.code))
+                } else {
+                    clean.append(c)
+                }
+                if (c == '\\' && j + 1 < noComments.length) {
+                    clean.append(noComments[j + 1])
+                    j += 2
+                    continue
+                } else if (c == '"') {
+                    inStr = false
+                }
+                j++
+            } else {
+                when (c) {
+                    '"' -> {
+                        inStr = true
+                        clean.append(c)
+                    }
+                    '{', '[' -> {
+                        bracketStack.add(c)
+                        clean.append(c)
+                    }
+                    '}', ']' -> {
+                        val expected = if (c == '}') '{' else '['
+                        if (bracketStack.isEmpty() || bracketStack.removeAt(bracketStack.lastIndex) != expected) {
+                            return null
+                        }
+                        clean.append(c)
+                    }
+                    ',' -> {
+                        var k = j + 1
+                        while (k < noComments.length && noComments[k].isWhitespace()) k++
+                        if (k < noComments.length && (noComments[k] == '}' || noComments[k] == ']')) {
+                            // Drop trailing comma
+                        } else {
+                            clean.append(c)
+                        }
+                    }
+                    else -> clean.append(c)
+                }
+                j++
+            }
+        }
+        if (inStr || bracketStack.isNotEmpty()) return null
+        return clean.toString().trim()
     }
 
     fun nullValue(): JsonStreamWriter {

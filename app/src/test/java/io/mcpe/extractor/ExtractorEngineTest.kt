@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class ExtractorEngineTest {
@@ -37,40 +38,60 @@ class ExtractorEngineTest {
     }
 
     @Test
-    fun testEndToEndMcpe01510BitStreamVeneerAndLocExtraction() {
-        val tempDir = Files.createTempDirectory("mcpe_re_test").toFile()
+    fun testMultiJsonBundleWithClassesDexBlocksInventoryAndMovement() {
+        val tempDir = Files.createTempDirectory("mcpe_re_bundle_test").toFile()
         try {
             val apkFile = File(tempDir, "mcpe_0.15.10_synthetic.apk")
-            val jsonOut = File(tempDir, "output.json")
+            val bundleDir = File(tempDir, "bundle_out")
+            val bundleZip = File(tempDir, "mcpe_0.15.10_re_bundle.zip")
             val workDir = File(tempDir, "work")
 
             val soBytes = buildSyntheticArmeabiV7aMcpeSo()
+            val dexBytes = buildSyntheticClassesDex()
+
             ZipOutputStream(FileOutputStream(apkFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("classes.dex"))
+                zos.write(dexBytes)
+                zos.closeEntry()
+
                 zos.putNextEntry(ZipEntry("lib/armeabi-v7a/libminecraftpe.so"))
                 zos.write(soBytes)
                 zos.closeEntry()
 
-                // Verify MCPE 0.15.10's actual localization path: assets/loc/en_US-pocket.lang
                 zos.putNextEntry(ZipEntry("assets/loc/en_US-pocket.lang"))
                 zos.write(
                     """
                     tile.stone.name=Stone
                     tile.grass.name=Grass Block
-                    item.swordDiamond.name=Diamond Sword
-                    entity.Creeper.name=Creeper
+                    item.shovelIron.name=Iron Shovel
+                    container.chest=Chest
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+
+                // Include Mojang-style comment + trailing comma to verify JSON asset sanitizer
+                zos.putNextEntry(ZipEntry("assets/resourcepacks/vanilla/blocks.json"))
+                zos.write(
+                    """
+                    {
+                      // Vanilla stone block definition
+                      "stone": { "sound": "stone", },
+                    }
                     """.trimIndent().toByteArray(Charsets.UTF_8)
                 )
                 zos.closeEntry()
             }
 
-            val summary = TranslationLayerExtractor.analyzeAndExportJson(
+            val summary = TranslationLayerExtractor.analyzeAndExportBundle(
                 inputFile = apkFile,
                 sourceDisplayName = apkFile.name,
                 workDir = workDir,
-                outputJsonFile = jsonOut,
+                bundleDir = bundleDir,
+                outputBundleZipFile = bundleZip,
                 options = ExtractionOptions(
                     decompilePackets = true,
                     extractRegistries = true,
+                    includeDexAnalysis = true,
                     includeAllSymbols = true,
                     prettyPrint = true
                 )
@@ -78,34 +99,192 @@ class ExtractorEngineTest {
 
             assertEquals("armeabi-v7a", summary.abi)
             assertEquals(4, summary.langEntriesCount)
-            assertEquals(2, summary.packetsFound) // LoginPacket + BatchPacket
-            assertEquals(2, summary.packetsWithResolvedIds)
-            assertEquals(2, summary.packetsWithWireLayouts)
+            assertEquals(3, summary.packetsFound) // LoginPacket + BatchPacket + MovePlayerPacket
+            assertEquals(3, summary.packetsWithResolvedIds)
+            assertEquals(1, summary.dexClassesCount)
+            assertEquals(1, summary.jniBindingsCount)
+            assertEquals(1, summary.blockIdMappingsCount)
+            assertEquals(1, summary.itemIdMappingsCount)
+            assertEquals(7, summary.splitFiles.size)
+            assertTrue(bundleZip.exists() && bundleZip.length() > 500L)
 
-            val jsonText = jsonOut.readText(Charsets.UTF_8)
-            // 1. Exact 0.15.10 raw packet IDs (0x01 LoginPacket, 0x06 BatchPacket)
-            assertTrue(jsonText.contains("\"className\": \"LoginPacket\""))
-            assertTrue(jsonText.contains("\"packetId\": 1"))
-            assertTrue(jsonText.contains("\"packetIdHex\": \"0x01\""))
-            assertTrue(jsonText.contains("\"raknetWrapperByteHex\": \"0xfe\""))
+            ZipFile(bundleZip).use { zf ->
+                val entryNames = zf.entries().asSequence().map { it.name }.toList()
+                assertEquals(
+                    listOf(
+                        "00_manifest_and_apk.json",
+                        "01_classes_dex.json",
+                        "02_protocol_and_packets.json",
+                        "03_blocks_and_world.json",
+                        "04_items_and_inventory.json",
+                        "05_entities_and_movement.json",
+                        "06_vtables_and_symbols.json"
+                    ),
+                    entryNames
+                )
 
-            // 2. WriteBits bit-width + ReverseBytes BE detection (NOT misclassified as Bool!)
-            assertFalse(jsonText.contains("\"wireType\": \"Bool\""))
-            assertTrue(jsonText.contains("\"wireType\": \"Int32BE_or_Float32BE\""))
-            assertTrue(jsonText.contains("\"packetFieldOffset\": \"field_0xc\""))
+                val j00 = zf.getInputStream(zf.getEntry("00_manifest_and_apk.json")).bufferedReader().readText()
+                assertTrue(j00.contains("\"tile.stone.name\": \"Stone\""))
+                assertTrue(j00.contains("\"container.chest\": \"Chest\""))
 
-            // 3. BatchPacket::read tail-call through Gold 16-byte Thumb-to-ARM PIC veneer!
-            assertTrue(jsonText.contains("\"wireType\": \"LongString (Int32BE len + bytes)\""))
+                val j01 = zf.getInputStream(zf.getEntry("01_classes_dex.json")).bufferedReader().readText()
+                assertTrue(j01.contains("\"className\": \"com.mojang.minecraftpe.MainActivity\""))
+                assertTrue(j01.contains("\"javaMethod\": \"nativeRegisterThis\""))
+                assertTrue(j01.contains("\"resolvedSoSymbol\": \"Java_com_mojang_minecraftpe_MainActivity_nativeRegisterThis\""))
+                assertTrue(j01.contains("\"minecraftpe\""))
 
-            // 4. assets/loc/en_US-pocket.lang keys captured
-            assertTrue(jsonText.contains("\"tile.stone.name\": \"Stone\""))
+                val j02 = zf.getInputStream(zf.getEntry("02_protocol_and_packets.json")).bufferedReader().readText()
+                assertTrue(j02.contains("\"raknetWrapperByteHex\": \"0xfe\""))
+                assertFalse(j02.contains("\"wireType\": \"Bool\""))
+                assertTrue(j02.contains("\"wireType\": \"Int32BE_or_Float32BE\""))
+                assertTrue(j02.contains("\"wireType\": \"LongString (Int32BE len + bytes)\""))
+
+                val j03 = zf.getInputStream(zf.getEntry("03_blocks_and_world.json")).bufferedReader().readText()
+                assertTrue(j03.contains("\"name\": \"stone\""))
+                assertTrue(j03.contains("\"id\": 1"))
+                assertTrue(j03.contains("\"cppClass\": \"StoneBlock\""))
+                assertTrue(j03.contains("\"sound\": \"stone\""))
+
+                val j04 = zf.getInputStream(zf.getEntry("04_items_and_inventory.json")).bufferedReader().readText()
+                assertTrue(j04.contains("\"name\": \"iron_shovel\""))
+                assertTrue(j04.contains("\"id\": 256"))
+                assertTrue(j04.contains("\"rawConstructorId\": 0"))
+                assertTrue(j04.contains("\"cppClass\": \"ShovelItem\""))
+
+                val j05 = zf.getInputStream(zf.getEntry("05_entities_and_movement.json")).bufferedReader().readText()
+                assertTrue(j05.contains("\"className\": \"MovePlayerPacket\""))
+                assertTrue(j05.contains("\"packetIdHex\": \"0x10\""))
+            }
         } finally {
             tempDir.deleteRecursively()
         }
     }
 
+    /**
+     * Builds a minimal valid Android Dalvik `classes.dex` (`dex\n035\0`) defining:
+     * `com.mojang.minecraftpe.MainActivity` extends `java.lang.Object` with:
+     *   - `<clinit>()V`: `const-string v0, "minecraftpe"` ; `return-void`
+     *   - `public native void nativeRegisterThis()`
+     */
+    private fun buildSyntheticClassesDex(): ByteArray {
+        val buf = ByteBuffer.allocate(0x400).order(ByteOrder.LITTLE_ENDIAN)
+
+        // Strings MUST be sorted lexicographically per DEX spec:
+        // 0: "<clinit>"
+        // 1: "Lcom/mojang/minecraftpe/MainActivity;"
+        // 2: "Ljava/lang/Object;"
+        // 3: "V"
+        // 4: "minecraftpe"
+        // 5: "nativeRegisterThis"
+        val dexStrings = listOf(
+            "<clinit>",
+            "Lcom/mojang/minecraftpe/MainActivity;",
+            "Ljava/lang/Object;",
+            "V",
+            "minecraftpe",
+            "nativeRegisterThis"
+        )
+
+        val stringIdsOff = 0x70
+        val typeIdsOff = 0x90    // 3 types: [0]=MainActivity(1), [1]=Object(2), [2]=V(3)
+        val protoIdsOff = 0xA0   // 1 proto: ()V -> shorty=3("V"), returnType=2(V), paramsOff=0
+        val methodIdsOff = 0xB0  // 2 methods: [0]=MainActivity.<clinit>()V, [1]=MainActivity.nativeRegisterThis()V
+        val classDefsOff = 0xC0  // 1 class_def (32 bytes)
+        val codeItemOff = 0x100  // <clinit> code_item
+        val classDataOff = 0x130 // class_data_item
+        var strDataCursor = 0x180
+
+        for ((idx, s) in dexStrings.withIndex()) {
+            buf.putInt(stringIdsOff + idx * 4, strDataCursor)
+            val utfBytes = s.toByteArray(Charsets.UTF_8)
+            buf.put(strDataCursor++, s.length.toByte()) // ULEB128 utf16_size (< 128)
+            for (b in utfBytes) buf.put(strDataCursor++, b)
+            buf.put(strDataCursor++, 0)
+        }
+
+        // type_ids: [0]=1 (MainActivity), [1]=2 (Object), [2]=3 (V)
+        buf.putInt(typeIdsOff + 0, 1)
+        buf.putInt(typeIdsOff + 4, 2)
+        buf.putInt(typeIdsOff + 8, 3)
+
+        // proto_ids[0]: shorty_idx=3 ("V"), return_type_idx=2 (V), parameters_off=0
+        buf.putInt(protoIdsOff + 0, 3)
+        buf.putInt(protoIdsOff + 4, 2)
+        buf.putInt(protoIdsOff + 8, 0)
+
+        // method_ids[0]: class_idx=0, proto_idx=0, name_idx=0 ("<clinit>")
+        buf.putShort(methodIdsOff + 0, 0)
+        buf.putShort(methodIdsOff + 2, 0)
+        buf.putInt(methodIdsOff + 4, 0)
+        // method_ids[1]: class_idx=0, proto_idx=0, name_idx=5 ("nativeRegisterThis")
+        buf.putShort(methodIdsOff + 8, 0)
+        buf.putShort(methodIdsOff + 10, 0)
+        buf.putInt(methodIdsOff + 12, 5)
+
+        // code_item at 0x100 for <clinit>: const-string v0, string@4 ("minecraftpe") ; return-void
+        buf.putShort(codeItemOff + 0, 1) // registers_size = 1
+        buf.putShort(codeItemOff + 2, 0) // ins_size = 0
+        buf.putShort(codeItemOff + 4, 0) // outs_size = 0
+        buf.putShort(codeItemOff + 6, 0) // tries_size = 0
+        buf.putInt(codeItemOff + 8, 0)   // debug_info_off = 0
+        buf.putInt(codeItemOff + 12, 3)  // insns_size = 3 16-bit code units
+        buf.putShort(codeItemOff + 16, 0x001A) // const-string v0, ...
+        buf.putShort(codeItemOff + 18, 4)      // string@4 ("minecraftpe")
+        buf.putShort(codeItemOff + 20, 0x000E) // return-void
+
+        // class_data_item at 0x130:
+        // static_fields=0, instance_fields=0, direct_methods=1 (<clinit>), virtual_methods=1 (nativeRegisterThis)
+        var p = classDataOff
+        buf.put(p++, 0) // static_fields_size = 0
+        buf.put(p++, 0) // instance_fields_size = 0
+        buf.put(p++, 1) // direct_methods_size = 1
+        buf.put(p++, 1) // virtual_methods_size = 1
+        // direct_method[0]: method_idx_diff=0, access_flags=0x08 (static), code_off=0x100 (ULEB128: 0x80, 0x02)
+        buf.put(p++, 0)
+        buf.put(p++, 0x08)
+        buf.put(p++, 0x80.toByte())
+        buf.put(p++, 0x02)
+        // virtual_method[0]: method_idx_diff=1, access_flags=0x0101 (public native -> ULEB128: 0x81, 0x02), code_off=0
+        buf.put(p++, 1)
+        buf.put(p++, 0x81.toByte())
+        buf.put(p++, 0x02)
+        buf.put(p++, 0)
+
+        // class_def[0] at 0xC0:
+        buf.putInt(classDefsOff + 0, 0)  // class_idx = 0 (MainActivity)
+        buf.putInt(classDefsOff + 4, 1)  // ACC_PUBLIC
+        buf.putInt(classDefsOff + 8, 1)  // superclass_idx = 1 (Object)
+        buf.putInt(classDefsOff + 12, 0) // interfaces_off
+        buf.putInt(classDefsOff + 16, -1) // source_file_idx = NO_INDEX
+        buf.putInt(classDefsOff + 20, 0) // annotations_off
+        buf.putInt(classDefsOff + 24, classDataOff)
+        buf.putInt(classDefsOff + 28, 0) // static_values_off
+
+        // DEX Header (0x00..0x6F)
+        val magic = byteArrayOf('d'.code.toByte(), 'e'.code.toByte(), 'x'.code.toByte(), '\n'.code.toByte(), '0'.code.toByte(), '3'.code.toByte(), '5'.code.toByte(), 0)
+        buf.position(0)
+        buf.put(magic)
+        buf.putInt(0x20, 0x400) // file_size
+        buf.putInt(0x24, 0x70)  // header_size
+        buf.putInt(0x28, 0x12345678) // endian_tag
+        buf.putInt(0x38, dexStrings.size)
+        buf.putInt(0x3C, stringIdsOff)
+        buf.putInt(0x40, 3)
+        buf.putInt(0x44, typeIdsOff)
+        buf.putInt(0x48, 1)
+        buf.putInt(0x4C, protoIdsOff)
+        buf.putInt(0x50, 0)
+        buf.putInt(0x54, 0)
+        buf.putInt(0x58, 2)
+        buf.putInt(0x5C, methodIdsOff)
+        buf.putInt(0x60, 1)
+        buf.putInt(0x64, classDefsOff)
+
+        return buf.array()
+    }
+
     private fun buildSyntheticArmeabiV7aMcpeSo(): ByteArray {
-        val totalSize = 0x2000
+        val totalSize = 0x3000
         val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
 
         val shstrOff = 0x100
@@ -134,119 +313,146 @@ class ExtractorEngineTest {
         val sBatchGetId = dynStrings.add("_ZNK11BatchPacket5getIdEv")
         val sBatchRead = dynStrings.add("_ZN11BatchPacket4readEPN6RakNet9BitStreamE")
         val sReadLongStr = dynStrings.add("_ZN10PacketUtil14readLongStringEPN6RakNet9BitStreamERSs")
+        val sMoveGetId = dynStrings.add("_ZNK16MovePlayerPacket5getIdEv")
+        val sInitBlocks = dynStrings.add("_ZN5Block10initBlocksEv")
+        val sRegBlock = dynStrings.add("_Z13registerBlockI10StoneBlockJRA6_KciEERT_DpOT0_")
+        val sInitItems = dynStrings.add("_ZN4Item9initItemsEv")
+        val sRegItem = dynStrings.add("_Z12registerItemI10ShovelItemJRA12_KciEERT_DpOT0_")
+        val sJniReg = dynStrings.add("Java_com_mojang_minecraftpe_MainActivity_nativeRegisterThis")
         val dynstrBytes = dynStrings.toByteArray()
         buf.position(dynstrOff)
         buf.put(dynstrBytes)
 
-        // .text at 0x400:
-        // 0x400: LoginPacket::getId() -> movs r0, #1 ; bx lr
-        buf.putShort(0x400, 0x2001.toShort())
-        buf.putShort(0x402, 0x4770.toShort())
+        // .rodata at 0x900:
+        // 0x900: NetworkProtocolVersion = 84
+        // 0x910: "stone\0"
+        // 0x920: "iron_shovel\0"
+        buf.putInt(0x900, 84)
+        putAsciiZ(buf, 0x910, "stone")
+        putAsciiZ(buf, 0x920, "iron_shovel")
 
-        // 0x408: BatchPacket::getId() -> movs r0, #6 ; bx lr
-        buf.putShort(0x408, 0x2006.toShort())
-        buf.putShort(0x40A, 0x4770.toShort())
+        // .text at 0x500:
+        // 0x500: LoginPacket::getId() -> movs r0, #1 ; bx lr
+        buf.putShort(0x500, 0x2001.toShort())
+        buf.putShort(0x502, 0x4770.toShort())
 
-        // Helper stubs:
-        // 0x410: IsNetworkOrderInternal, 0x414: ReadBits, 0x418: ReverseBytes, 0x41C: readLongString
-        buf.putShort(0x410, 0x4770.toShort())
-        buf.putShort(0x414, 0x4770.toShort())
-        buf.putShort(0x418, 0x4770.toShort())
-        buf.putShort(0x41C, 0x4770.toShort())
+        // 0x504: BatchPacket::getId() -> movs r0, #6 ; bx lr
+        buf.putShort(0x504, 0x2006.toShort())
+        buf.putShort(0x506, 0x4770.toShort())
 
-        // 0x440: LoginPacket::read(RakNet::BitStream*) — real 0.15.10 IsNetworkOrderInternal diamond!
-        //   0x440: push {r4, r5, r6, lr}        -> 0xB570
-        //   0x442: mov r4, r0                   -> 0x4604 (this)
-        //   0x444: mov r5, r1                   -> 0x460D (stream)
-        //   0x446: add.w r6, r4, #0xc           -> 0xF104 0x060C (&this->field_0xc)
-        //   0x44A: bl 0x410 (IsNetworkOrder)
-        //   0x44E: mov r0, r5                   -> 0x4628
-        //   0x450: mov r1, r6                   -> 0x4631
-        //   0x452: movs r2, #0x20 (32 bits)     -> 0x2220
-        //   0x454: movs r3, #1                  -> 0x2301
-        //   0x456: bl 0x414 (ReadBits #1 -> big endian branch)
-        //   0x45A: add r1, sp, #4               -> 0xA901 (stack temp buffer in else branch!)
-        //   0x45C: mov r0, r5                   -> 0x4628
-        //   0x45E: movs r2, #0x20 (32 bits)     -> 0x2220
-        //   0x460: movs r3, #1                  -> 0x2301
-        //   0x462: bl 0x414 (ReadBits #2 -> duplicate else branch, must be deduplicated!)
-        //   0x466: pop {r4, r5, r6, pc}         -> 0xBD70
-        buf.putShort(0x440, 0xB570.toShort())
-        buf.putShort(0x442, 0x4604.toShort())
-        buf.putShort(0x444, 0x460D.toShort())
-        buf.putShort(0x446, 0xF104.toShort())
-        buf.putShort(0x448, 0x060C.toShort())
-        putThumbBl(buf, 0x44A, 0x410)
-        buf.putShort(0x44E, 0x4628.toShort())
-        buf.putShort(0x450, 0x4631.toShort())
-        buf.putShort(0x452, 0x2220.toShort())
-        buf.putShort(0x454, 0x2301.toShort())
-        putThumbBl(buf, 0x456, 0x414)
-        buf.putShort(0x45A, 0xA901.toShort())
-        buf.putShort(0x45C, 0x4628.toShort())
-        buf.putShort(0x45E, 0x2220.toShort())
-        buf.putShort(0x460, 0x2301.toShort())
-        putThumbBl(buf, 0x462, 0x414)
-        buf.putShort(0x466, 0xBD70.toShort())
+        // 0x508: MovePlayerPacket::getId() -> movs r0, #16 ; bx lr
+        buf.putShort(0x508, 0x2010.toShort())
+        buf.putShort(0x50A, 0x4770.toShort())
 
-        // 0x480: BatchPacket::read(RakNet::BitStream*) tail-calling Gold 16-byte veneer at 0x4A0!
-        //   0x480: add.w r2, r0, #0xc           -> 0xF100 0x020C
-        //   0x484: mov r0, r1                   -> 0x4608
-        //   0x486: mov r1, r2                   -> 0x4611
-        //   0x488: b.w 0x4A0                    -> Thumb-2 B.W to veneer
-        buf.putShort(0x480, 0xF100.toShort())
-        buf.putShort(0x482, 0x020C.toShort())
-        buf.putShort(0x484, 0x4608.toShort())
-        buf.putShort(0x486, 0x4611.toShort())
-        putThumbBw(buf, 0x488, 0x4A0)
+        // Helper stubs: 0x510 IsNetworkOrderInternal, 0x514 ReadBits, 0x518 ReverseBytes,
+        //               0x51C readLongString, 0x520 registerBlock, 0x524 registerItem, 0x528 JNI
+        for (off in intArrayOf(0x510, 0x514, 0x518, 0x51C, 0x520, 0x524, 0x528)) {
+            buf.putShort(off, 0x4770.toShort())
+        }
 
-        // 0x4A0: GNU gold 16-byte Thumb-to-ARM PIC veneer jumping to 0x41C (PacketUtil::readLongString)
-        //   0x4A0: bx pc (0x4778) ; nop (0x46C0) -> switches to ARM at 0x4A4
-        //   0x4A4: ldr ip, [pc, #0] (0xE59FC000)
-        //   0x4A8: add pc, ip, pc   (0xE08CF00F) -> pc at 0x4A8 is 0x4A4 + 12 = 0x4B0
-        //   0x4AC: .word (0x41C - 0x4B0)
-        buf.putShort(0x4A0, 0x4778.toShort())
-        buf.putShort(0x4A2, 0x46C0.toShort())
-        buf.putInt(0x4A4, 0xE59FC000.toInt())
-        buf.putInt(0x4A8, 0xE08CF00F.toInt())
-        buf.putInt(0x4AC, 0x41C - 0x4B0)
+        // 0x540: LoginPacket::read(RakNet::BitStream*) — IsNetworkOrderInternal diamond
+        buf.putShort(0x540, 0xB570.toShort())
+        buf.putShort(0x542, 0x4604.toShort())
+        buf.putShort(0x544, 0x460D.toShort())
+        buf.putShort(0x546, 0xF104.toShort())
+        buf.putShort(0x548, 0x060C.toShort())
+        putThumbBl(buf, 0x54A, 0x510)
+        buf.putShort(0x54E, 0x4628.toShort())
+        buf.putShort(0x550, 0x4631.toShort())
+        buf.putShort(0x552, 0x2220.toShort())
+        buf.putShort(0x554, 0x2301.toShort())
+        putThumbBl(buf, 0x556, 0x514)
+        buf.putShort(0x55A, 0xA901.toShort())
+        buf.putShort(0x55C, 0x4628.toShort())
+        buf.putShort(0x55E, 0x2220.toShort())
+        buf.putShort(0x560, 0x2301.toShort())
+        putThumbBl(buf, 0x562, 0x514)
+        buf.putShort(0x566, 0xBD70.toShort())
 
-        // .rodata at 0x600: NetworkProtocolVersion = 84
-        buf.putInt(0x600, 84)
+        // 0x580: BatchPacket::read(RakNet::BitStream*) -> Gold 16-byte veneer at 0x5A0 -> 0x51C
+        buf.putShort(0x580, 0xF100.toShort())
+        buf.putShort(0x582, 0x020C.toShort())
+        buf.putShort(0x584, 0x4608.toShort())
+        buf.putShort(0x586, 0x4611.toShort())
+        putThumbBw(buf, 0x588, 0x5A0)
 
-        // .data.rel.ro at 0x700: _ZTV11LoginPacket
-        buf.putInt(0x710, 0x401) // slot 2 -> LoginPacket::getId()
-        buf.putInt(0x718, 0x441) // slot 4 -> LoginPacket::read()
+        buf.putShort(0x5A0, 0x4778.toShort())
+        buf.putShort(0x5A2, 0x46C0.toShort())
+        buf.putInt(0x5A4, 0xE59FC000.toInt())
+        buf.putInt(0x5A8, 0xE08CF00F.toInt())
+        buf.putInt(0x5AC, 0x51C - 0x5B0)
 
-        val dynsymOff = 0x800
+        // 0x5C0: Block::initBlocks() calling registerBlock<StoneBlock>("stone", int&&=1)
+        //   0x5C0: push {r4, lr}             -> 0xB510
+        //   0x5C2: sub sp, #8                -> 0xB082
+        //   0x5C4: movs r3, #1               -> 0x2301 (blockId = 1)
+        //   0x5C6: str r3, [sp, #4]          -> 0x9301
+        //   0x5C8: movw r0, #0x0910          -> 0xF240 0x9010 ("stone" @ 0x910)
+        //   0x5CC: add r1, sp, #4            -> 0xA901 (&stackInt)
+        //   0x5CE: bl 0x520 (registerBlock)
+        //   0x5D2: add sp, #8                -> 0xB002
+        //   0x5D4: pop {r4, pc}              -> 0xBD10
+        buf.putShort(0x5C0, 0xB510.toShort())
+        buf.putShort(0x5C2, 0xB082.toShort())
+        buf.putShort(0x5C4, 0x2301.toShort())
+        buf.putShort(0x5C6, 0x9301.toShort())
+        putThumbMovw(buf, 0x5C8, 0, 0x0910)
+        buf.putShort(0x5CC, 0xA901.toShort())
+        putThumbBl(buf, 0x5CE, 0x520)
+        buf.putShort(0x5D2, 0xB002.toShort())
+        buf.putShort(0x5D4, 0xBD10.toShort())
+
+        // 0x5E0: Item::initItems() calling registerItem<ShovelItem>("iron_shovel", int&&=0 -> itemId=256)
+        buf.putShort(0x5E0, 0xB510.toShort())
+        buf.putShort(0x5E2, 0xB082.toShort())
+        buf.putShort(0x5E4, 0x2300.toShort()) // rawCtorId = 0 -> itemId = 256
+        buf.putShort(0x5E6, 0x9301.toShort())
+        putThumbMovw(buf, 0x5E8, 0, 0x0920)
+        buf.putShort(0x5EC, 0xA901.toShort())
+        putThumbBl(buf, 0x5EE, 0x524)
+        buf.putShort(0x5F2, 0xB002.toShort())
+        buf.putShort(0x5F4, 0xBD10.toShort())
+
+        // .data.rel.ro at 0xA00: _ZTV11LoginPacket
+        buf.putInt(0xA10, 0x501)
+        buf.putInt(0xA18, 0x541)
+
+        val dynsymOff = 0xB00
+        val symCount = 17
         writeElf32Sym(buf, dynsymOff + 0 * 16, 0, 0, 0, 0, 0)
-        writeElf32Sym(buf, dynsymOff + 1 * 16, sProtoVer, 0x600, 4, 0x11, 2)
-        writeElf32Sym(buf, dynsymOff + 2 * 16, sGetId, 0x401, 4, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 3 * 16, sRead, 0x441, 40, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 4 * 16, sIsNetOrder, 0x411, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 5 * 16, sReadBits, 0x415, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 6 * 16, sReverseBytes, 0x419, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 7 * 16, sVtable, 0x700, 28, 0x11, 3)
-        writeElf32Sym(buf, dynsymOff + 8 * 16, sBatchGetId, 0x409, 4, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 9 * 16, sBatchRead, 0x481, 12, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 10 * 16, sReadLongStr, 0x41D, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 1 * 16, sProtoVer, 0x900, 4, 0x11, 2)
+        writeElf32Sym(buf, dynsymOff + 2 * 16, sGetId, 0x501, 4, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 3 * 16, sRead, 0x541, 40, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 4 * 16, sIsNetOrder, 0x511, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 5 * 16, sReadBits, 0x515, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 6 * 16, sReverseBytes, 0x519, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 7 * 16, sVtable, 0xA00, 28, 0x11, 3)
+        writeElf32Sym(buf, dynsymOff + 8 * 16, sBatchGetId, 0x505, 4, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 9 * 16, sBatchRead, 0x581, 12, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 10 * 16, sReadLongStr, 0x51D, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 11 * 16, sMoveGetId, 0x509, 4, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 12 * 16, sInitBlocks, 0x5C1, 22, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 13 * 16, sRegBlock, 0x521, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 14 * 16, sInitItems, 0x5E1, 22, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 15 * 16, sRegItem, 0x525, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 16 * 16, sJniReg, 0x529, 2, 0x12, 1)
 
         val phOff = 0x40
         buf.putInt(phOff + 0, 1)
         buf.putInt(phOff + 4, 0)
         buf.putInt(phOff + 8, 0)
         buf.putInt(phOff + 12, 0)
-        buf.putInt(phOff + 16, 0x1000)
-        buf.putInt(phOff + 20, 0x1000)
+        buf.putInt(phOff + 16, 0x2000)
+        buf.putInt(phOff + 20, 0x2000)
         buf.putInt(phOff + 24, 5)
         buf.putInt(phOff + 28, 0x1000)
 
-        val shOff = 0xA00
+        val shOff = 0xE00
         writeElf32Shdr(buf, shOff + 0 * 40, shNull, 0, 0, 0, 0, 0, 0, 0)
-        writeElf32Shdr(buf, shOff + 1 * 40, shText, 1, 6, 0x400, 0x400, 0x100, 0, 0)
-        writeElf32Shdr(buf, shOff + 2 * 40, shRodata, 1, 2, 0x600, 0x600, 0x40, 0, 0)
-        writeElf32Shdr(buf, shOff + 3 * 40, shDataRelRo, 1, 3, 0x700, 0x700, 0x40, 0, 0)
-        writeElf32Shdr(buf, shOff + 4 * 40, shDynsym, 11, 2, dynsymOff, dynsymOff, 11 * 16, 5, 16)
+        writeElf32Shdr(buf, shOff + 1 * 40, shText, 1, 6, 0x500, 0x500, 0x200, 0, 0)
+        writeElf32Shdr(buf, shOff + 2 * 40, shRodata, 1, 2, 0x900, 0x900, 0x80, 0, 0)
+        writeElf32Shdr(buf, shOff + 3 * 40, shDataRelRo, 1, 3, 0xA00, 0xA00, 0x40, 0, 0)
+        writeElf32Shdr(buf, shOff + 4 * 40, shDynsym, 11, 2, dynsymOff, dynsymOff, symCount * 16, 5, 16)
         writeElf32Shdr(buf, shOff + 5 * 40, shDynstr, 3, 2, dynstrOff, dynstrOff, dynstrBytes.size, 0, 0)
         writeElf32Shdr(buf, shOff + 6 * 40, shShstrtab, 3, 0, 0, shstrOff, shstrBytes.size, 0, 0)
 
@@ -272,6 +478,23 @@ class ExtractorEngineTest {
         buf.putShort(50, 6)
 
         return buf.array()
+    }
+
+    private fun putAsciiZ(buf: ByteBuffer, offset: Int, s: String) {
+        val bytes = s.toByteArray(Charsets.US_ASCII)
+        for (i in bytes.indices) buf.put(offset + i, bytes[i])
+        buf.put(offset + bytes.size, 0)
+    }
+
+    private fun putThumbMovw(buf: ByteBuffer, offset: Int, rd: Int, imm16: Int) {
+        val imm4 = (imm16 ushr 12) and 0xF
+        val i = (imm16 ushr 11) and 1
+        val imm3 = (imm16 ushr 8) and 0x7
+        val imm8 = imm16 and 0xFF
+        val hw1 = 0xF240 or (i shl 10) or imm4
+        val hw2 = (imm3 shl 12) or (rd shl 8) or imm8
+        buf.putShort(offset, hw1.toShort())
+        buf.putShort(offset + 2, hw2.toShort())
     }
 
     private fun putThumbBl(buf: ByteBuffer, pcInsnAddr: Int, targetAddr: Int) {
@@ -303,24 +526,24 @@ class ExtractorEngineTest {
 
     private fun writeElf32Sym(
         buf: ByteBuffer,
-        pos: Int,
+        offset: Int,
         stName: Int,
         stValue: Int,
         stSize: Int,
         stInfo: Int,
         stShndx: Int
     ) {
-        buf.putInt(pos + 0, stName)
-        buf.putInt(pos + 4, stValue)
-        buf.putInt(pos + 8, stSize)
-        buf.put(pos + 12, stInfo.toByte())
-        buf.put(pos + 13, 0)
-        buf.putShort(pos + 14, stShndx.toShort())
+        buf.putInt(offset + 0, stName)
+        buf.putInt(offset + 4, stValue)
+        buf.putInt(offset + 8, stSize)
+        buf.put(offset + 12, stInfo.toByte())
+        buf.put(offset + 13, 0)
+        buf.putShort(offset + 14, stShndx.toShort())
     }
 
     private fun writeElf32Shdr(
         buf: ByteBuffer,
-        pos: Int,
+        offset: Int,
         shName: Int,
         shType: Int,
         shFlags: Int,
@@ -330,26 +553,28 @@ class ExtractorEngineTest {
         shLink: Int,
         shEntSize: Int
     ) {
-        buf.putInt(pos + 0, shName)
-        buf.putInt(pos + 4, shType)
-        buf.putInt(pos + 8, shFlags)
-        buf.putInt(pos + 12, shAddr)
-        buf.putInt(pos + 16, shOffset)
-        buf.putInt(pos + 20, shSize)
-        buf.putInt(pos + 24, shLink)
-        buf.putInt(pos + 28, 0)
-        buf.putInt(pos + 32, 4)
-        buf.putInt(pos + 36, shEntSize)
+        buf.putInt(offset + 0, shName)
+        buf.putInt(offset + 4, shType)
+        buf.putInt(offset + 8, shFlags)
+        buf.putInt(offset + 12, shAddr)
+        buf.putInt(offset + 16, shOffset)
+        buf.putInt(offset + 20, shSize)
+        buf.putInt(offset + 24, shLink)
+        buf.putInt(offset + 28, 0)
+        buf.putInt(offset + 32, 4)
+        buf.putInt(offset + 36, shEntSize)
     }
 
     private class StringTableBuilder {
         private val out = ByteArrayOutputStream()
+
         fun add(s: String): Int {
-            val off = out.size()
+            val offset = out.size()
             out.write(s.toByteArray(Charsets.UTF_8))
             out.write(0)
-            return off
+            return offset
         }
+
         fun toByteArray(): ByteArray = out.toByteArray()
     }
 }

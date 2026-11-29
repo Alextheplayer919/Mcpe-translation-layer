@@ -28,7 +28,18 @@ jobs:
           gradle-version: "8.7"
 
       - name: Run Unit Tests
-        run: gradle testDebugUnitTest --stacktrace
+        run: |
+          if ! gradle testDebugUnitTest --stacktrace > /tmp/gradle_test.log 2>&1; then
+            cat /tmp/gradle_test.log
+            ERR_SUMMARY=$(grep -E "e: file://|AssertionError|FAILED|Exception" /tmp/gradle_test.log | head -n 12 | tr '\n' ' ')
+            echo "::error title=Gradle Test/Compile Failure::$ERR_SUMMARY"
+            if compgen -G "app/build/test-results/testDebugUnitTest/*.xml" > /dev/null; then
+              XML_MSG=$(grep -E "<failure" app/build/test-results/testDebugUnitTest/*.xml | head -n 5 | tr '\n' ' ')
+              echo "::error title=JUnit Failure Details::$XML_MSG"
+            fi
+            exit 1
+          fi
+          cat /tmp/gradle_test.log
 
       - name: Assemble Debug & Release APKs
         run: gradle assembleDebug assembleRelease --stacktrace

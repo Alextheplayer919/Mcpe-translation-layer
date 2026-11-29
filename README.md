@@ -49,47 +49,16 @@ gradle testDebugUnitTest assembleDebug
 
 ---
 
-## Exported JSON Structure
+## Exported Multi-JSON Bundle (`mcpe_0.15.10_re_bundle.zip`)
 
-```json
-{
-  "schemaVersion": "1.0.0",
-  "apkMetadata": {
-    "packageName": "com.mojang.minecraftpe",
-    "versionName": "0.15.10.0",
-    "selectedLibEntryPath": "lib/armeabi-v7a/libminecraftpe.so",
-    "localizationMappings": { "tile.stone.name": "Stone" }
-  },
-  "elfBinary": {
-    "abi": "armeabi-v7a",
-    "sections": [ ... ]
-  },
-  "protocolSummary": {
-    "networkProtocolVersion": 84,
-    "raknetProtocolVersion": 7,
-    "packetIdBaseOffsetHex": "0x8e",
-    "createPacketFactory": { ... }
-  },
-  "packets": [
-    {
-      "className": "LoginPacket",
-      "packetId": 143,
-      "packetIdHex": "0x8f",
-      "structFieldOffsets": ["0x10", "0x14"],
-      "writeLayout": [ ... ],
-      "readLayout": [ ... ],
-      "methods": [ ... ]
-    }
-  ],
-  "vtables": [ ... ],
-  "gameRegistriesAndOffsets": {
-    "blocks": [ ... ],
-    "items": [ ... ],
-    "entitiesAndMetadata": [ ... ],
-    "worldBiomesAndChunks": [ ... ],
-    "nbtTagsAndIo": [ ... ],
-    "networkAndStreams": [ ... ]
-  },
-  "symbols": [ ... ]
-}
-```
+In **v1.2.0**, the Android app exports **7 cleanly separated domain JSON files** inside `mcpe_0.15.10_re_bundle.zip` so each subsystem has its own focused file:
+
+| File | Contents |
+|---|---|
+| `00_manifest_and_apk.json` | Bundle index + byte sizes, `AndroidManifest.xml` metadata, `assets/loc/en_US-pocket.lang` localizations, asset inventory & ELF32 header/sections |
+| `01_classes_dex.json` | `classes.dex` Dalvik bytecode classes, static constant values, `com.mojang.minecraftpe.*` bytecode strings/calls & Java↔`libminecraftpe.so` JNI native bridge |
+| `02_protocol_and_packets.json` | Protocol 84 / RakNet 7 (`0xFE` wrapper + raw `0x01..0x41` IDs), all 65 packet wire read/write schemas, `PacketUtil`, NBT I/O & offline JWT `ConnectionRequest` codecs |
+| `03_blocks_and_world.json` | Paired numeric Block/BlockEntity/Biome IDs, `Block::m*` property tables, AABB/collision, `LevelChunk` 16×16×128 serialization, block/world packets & embedded `vanilla/blocks.json` |
+| `04_items_and_inventory.json` | Paired numeric Item IDs (`rawCtorId + 256`), `ItemInstance` wire codec, linked hotbar & container window IDs (`0x00`, `0x78`, `0x79`, `0x7A`), crafting/furnace, inventory packets & `vanilla/items.json` |
+| `05_entities_and_movement.json` | Paired `EntityType` IDs, `SynchedEntityData` metadata keys & wire codec, `SharedAttributes`, `Entity`/`Mob`/`Player` movement physics & eye-height (`1.62f`) constants, movement/entity packets |
+| `06_vtables_and_symbols.json` | Reconstructed C++ `_ZTV*` virtual method tables and complete 49k demangled ELF symbol & file-offset directory |

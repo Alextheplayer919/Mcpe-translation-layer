@@ -35,7 +35,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Unpacks a local 0.15.10 APK (or raw libminecraftpe.so), parses armeabi-v7a ELF32, demangles C++ symbols, reconstructs Packet vtables &amp; wire read/write pseudocode, grabs game registry offsets, and exports JSON."
+            android:text="Unpacks a local 0.15.10 APK (libminecraftpe.so + classes.dex + vanilla assets), reverse-engineers packets, blocks, items/inventory, entities/movement &amp; JNI, and exports 7 domain-split JSON files in a .zip bundle."
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
@@ -78,7 +78,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:text="Extract Blocks, Items, Entities, Biomes, Attributes &amp; lang mappings"
+                    android:text="Extract Blocks, World/Chunks, Items/Inventory &amp; Entities/Movement"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <CheckBox
+                    android:id="@+id/chkIncludeDex"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Parse classes.dex Dalvik bytecode, constants &amp; JNI bridge"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
 
@@ -157,7 +166,7 @@
                 android:layout_height="48dp"
                 android:layout_weight="1"
                 android:layout_marginEnd="6dp"
-                android:text="Save JSON to Device"
+                android:text="Save JSON Bundle (.zip)"
                 android:textAllCaps="false"
                 android:textStyle="bold"
                 app:cornerRadius="10dp" />
@@ -169,7 +178,7 @@
                 android:layout_height="48dp"
                 android:layout_weight="1"
                 android:layout_marginStart="6dp"
-                android:text="Share JSON"
+                android:text="Share Bundle (.zip)"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_blue"
                 app:strokeColor="@color/accent_blue"

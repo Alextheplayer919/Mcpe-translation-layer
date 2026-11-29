@@ -10,13 +10,14 @@ import java.util.zip.ZipInputStream
 
 /**
  * Unpacks a local MCPE 0.15.10 APK (or accepts a raw libminecraftpe.so directly),
- * extracts lib/armeabi-v7a/libminecraftpe.so to a temporary working file for random-access
- * ELF reverse-engineering, and collects APK manifest + localization/definition metadata.
+ * extracts lib/armeabi-v7a/libminecraftpe.so AND classes*.dex to temporary working files,
+ * and collects APK manifest, localization, and vanilla block/item JSON asset definitions.
  */
 object ApkExtractor {
 
     data class ExtractedTarget(
         val soFile: File,
+        val dexFiles: List<Pair<String, File>>,
         val metadata: ApkMetadata
     )
 
@@ -27,6 +28,17 @@ object ApkExtractor {
         "lib/x86/libminecraftpe.so"
     )
 
+    private val BUNDLED_JSON_EXACT_PATHS = setOf(
+        "assets/resourcepacks/vanilla/blocks.json",
+        "assets/resourcepacks/vanilla/items.json",
+        "assets/resourcepacks/vanilla/images/terrain_texture.json",
+        "assets/resourcepacks/vanilla/images/item_texture.json",
+        "assets/blocks.json",
+        "assets/items.json",
+        "assets/images/terrain_texture.json",
+        "assets/images/item_texture.json"
+    )
+
     fun extractFromFile(
         inputFile: File,
         sourceName: String = inputFile.name,
@@ -35,7 +47,6 @@ object ApkExtractor {
     ): ExtractedTarget {
         workDir.mkdirs()
 
-        // Detect magic bytes: ELF (0x7F 'E' 'L' 'F') vs ZIP/APK ('P' 'K' 0x03 0x04)
         val header = ByteArray(4)
         FileInputStream(inputFile).use { fis ->
             fis.read(header)
@@ -61,10 +72,12 @@ object ApkExtractor {
                 availableNativeLibs = listOf(sourceName),
                 extractedSoSizeBytes = inputFile.length(),
                 extractedSoSha256 = sha256,
+                dexEntryPaths = emptyList(),
                 langEntries = emptyMap(),
-                assetDefinitionFiles = emptyList()
+                assetDefinitionFiles = emptyList(),
+                bundledJsonAssets = emptyMap()
             )
-            return ExtractedTarget(soFile = inputFile, metadata = meta)
+            return ExtractedTarget(soFile = inputFile, dexFiles = emptyList(), metadata = meta)
         }
 
         val isZip = header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
@@ -72,20 +85,29 @@ object ApkExtractor {
             "Selected file '$sourceName' is neither an Android .apk (ZIP) nor an ELF .so binary."
         }
 
-        onProgress("Scanning APK archive entries...")
+        onProgress("Scanning APK archive entries (libminecraftpe.so, classes.dex, assets)...")
         var manifestBytes: ByteArray? = null
         var langText: String? = null
         val availableLibs = mutableListOf<String>()
         val assetDefinitionFiles = mutableListOf<String>()
+        val bundledJsonAssets = LinkedHashMap<String, String>()
         val extractedCandidates = mutableMapOf<String, File>()
+        val extractedDexFiles = mutableListOf<Pair<String, File>>()
 
         ZipInputStream(BufferedInputStream(FileInputStream(inputFile), 64 * 1024)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val name = entry.name
+                val lower = name.lowercase()
                 when {
                     name == "AndroidManifest.xml" -> {
                         manifestBytes = zis.readBytes()
+                    }
+                    !name.contains('/') && lower.startsWith("classes") && lower.endsWith(".dex") -> {
+                        onProgress("Extracting $name...")
+                        val outDex = File(workDir, name)
+                        copyStreamToFile(zis, outDex)
+                        extractedDexFiles.add(name to outDex)
                     }
                     name.startsWith("lib/") && name.endsWith(".so") -> {
                         availableLibs.add(name)
@@ -97,9 +119,8 @@ object ApkExtractor {
                             extractedCandidates[name] = outSo
                         }
                     }
-                    name.lowercase().endsWith(".lang") &&
-                        name.lowercase().substringAfterLast('/').startsWith("en_us") -> {
-                        if (langText == null || name.lowercase().contains("en_us-pocket.lang") || name.lowercase().endsWith("/en_us.lang")) {
+                    lower.endsWith(".lang") && lower.substringAfterLast('/').startsWith("en_us") -> {
+                        if (langText == null || lower.contains("en_us-pocket.lang") || lower.endsWith("/en_us.lang")) {
                             langText = String(zis.readBytes(), Charsets.UTF_8)
                         }
                     }
@@ -110,6 +131,14 @@ object ApkExtractor {
                         ) -> {
                         if (assetDefinitionFiles.size < 500) {
                             assetDefinitionFiles.add(name)
+                        }
+                        if (BUNDLED_JSON_EXACT_PATHS.contains(name) ||
+                            (name.startsWith("assets/definitions/") && name.endsWith(".json") && bundledJsonAssets.size < 64)
+                        ) {
+                            val bytes = zis.readBytes()
+                            if (bytes.size <= 2 * 1024 * 1024) {
+                                bundledJsonAssets[name] = String(bytes, Charsets.UTF_8)
+                            }
                         }
                     }
                 }
@@ -127,10 +156,11 @@ object ApkExtractor {
             ?: extractedCandidates.keys.first()
         val chosenFile = extractedCandidates.getValue(chosenEntry)
 
-        // Clean up any non-chosen architecture .so files to save storage
         for ((k, f) in extractedCandidates) {
             if (k != chosenEntry && f.exists()) f.delete()
         }
+
+        extractedDexFiles.sortBy { it.first }
 
         val manifestInfo = manifestBytes?.let { AxmlParser.parse(it) }
         val parsedLang = langText?.let { parseMcpeLang(it) } ?: emptyMap()
@@ -148,17 +178,19 @@ object ApkExtractor {
             availableNativeLibs = availableLibs.sorted(),
             extractedSoSizeBytes = chosenFile.length(),
             extractedSoSha256 = sha256,
+            dexEntryPaths = extractedDexFiles.map { it.first },
             langEntries = parsedLang,
-            assetDefinitionFiles = assetDefinitionFiles.sorted()
+            assetDefinitionFiles = assetDefinitionFiles.sorted(),
+            bundledJsonAssets = bundledJsonAssets
         )
 
-        return ExtractedTarget(soFile = chosenFile, metadata = metadata)
+        return ExtractedTarget(
+            soFile = chosenFile,
+            dexFiles = extractedDexFiles,
+            metadata = metadata
+        )
     }
 
-    /**
-     * Parses MCPE 0.15.10 en_US.lang lines relevant to translation layers:
-     * tile.*, item.*, entity.*, enchantment.*, potion.*, attribute.*, death.*
-     */
     fun parseMcpeLang(text: String): Map<String, String> {
         val result = LinkedHashMap<String, String>()
         val relevantPrefixes = listOf(
@@ -169,7 +201,11 @@ object ApkExtractor {
             "potion.",
             "effect.",
             "attribute.",
-            "biome."
+            "biome.",
+            "container.",
+            "inventory.",
+            "gameMode.",
+            "action."
         )
         text.lineSequence().forEach { rawLine ->
             val line = rawLine.trim()

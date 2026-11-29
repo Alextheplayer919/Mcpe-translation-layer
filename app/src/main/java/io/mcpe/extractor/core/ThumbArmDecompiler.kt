@@ -171,6 +171,8 @@ object ThumbArmDecompiler {
         val calledFunctions = LinkedHashSet<String>()
         val referencedStrings = LinkedHashSet<String>()
         val accessedOffsets = LinkedHashSet<Int>()
+        val intConstants = LinkedHashSet<Int>()
+        val floatConstants = LinkedHashSet<Float>()
         val wireOps = ArrayList<WireFieldOperation>()
 
         val emitFullDisasm = byteLimit <= 8192L
@@ -256,6 +258,7 @@ object ThumbArmDecompiler {
                         val rd = (hw2 ushr 8) and 0xF
                         val imm16 = decodeThumbMovwImm16(hw1, hw2)
                         regs[rd] = RegExpr.Const(imm16.toLong())
+                        if (intConstants.size < 128) intConstants.add(imm16)
                         if (emitFullDisasm) disasm.add("$addrTag:  movw r$rd, #0x${imm16.toString(16)}")
                     }
 
@@ -408,25 +411,57 @@ object ThumbArmDecompiler {
                         if (emitFullDisasm) disasm.add("$addrTag:  $mnem r$rt, [r$rn, #0x${imm12.toString(16)}]")
                     }
 
-                    // VLDR / VSTR S/D, [Rn, #imm8*4] (float/double struct fields!)
+                    // VLDR / VSTR S/D, [Rn, #imm8*4] (float/double struct fields AND PC literal floats!)
                     (hw1 and 0xFF30) == 0xED10 && ((hw2 and 0x0E00) == 0x0A00) -> {
                         val rn = hw1 and 0xF
                         val addBit = (hw1 and 0x0080) != 0
                         val imm = (hw2 and 0xFF) * 4 * (if (addBit) 1 else -1)
                         val isStore = (hw1 and 0x0010) == 0
-                        if (imm >= 0) {
-                            noteStoreToExpr(regs[rn], imm, accessedOffsets)
-                            val offHex = when (val b = regs[rn]) {
-                                is RegExpr.ThisPtr -> if (imm > 0) "field_0x${imm.toString(16)}" else null
-                                is RegExpr.ThisOffset -> if (b.offset + imm > 0) "field_0x${(b.offset + imm).toString(16)}" else null
-                                else -> null
+                        val isDouble = (hw2 and 0x0100) != 0
+                        if (!isStore && rn == 15) {
+                            val litVaddr = ((vaddr + 4L) and -4L) + imm
+                            elf.vaddrToFileOffset(litVaddr)?.let { litOff ->
+                                if (!isDouble && litOff + 4 <= elf.fileSize) {
+                                    val f = Float.fromBits(elf.u32(litOff).toInt())
+                                    if (f.isFinite() && (f == 0f || kotlin.math.abs(f) in 1e-5f..1e7f) && floatConstants.size < 96) {
+                                        floatConstants.add(f)
+                                    }
+                                    if (emitFullDisasm) {
+                                        disasm.add("$addrTag:  vldr s_reg, [pc, #0x${imm.toString(16)}]  ; =$f")
+                                    }
+                                } else if (isDouble && litOff + 8 <= elf.fileSize) {
+                                    val d = Double.fromBits(elf.i64(litOff))
+                                    if (d.isFinite() && (d == 0.0 || kotlin.math.abs(d) in 1e-5..1e7) && floatConstants.size < 96) {
+                                        floatConstants.add(d.toFloat())
+                                    }
+                                    if (emitFullDisasm) {
+                                        disasm.add("$addrTag:  vldr d_reg, [pc, #0x${imm.toString(16)}]  ; =$d")
+                                    }
+                                }
                             }
-                            if (offHex != null) state.floatOffsets.add(offHex)
+                        } else {
+                            if (imm >= 0) {
+                                noteStoreToExpr(regs[rn], imm, accessedOffsets)
+                                val offHex = when (val b = regs[rn]) {
+                                    is RegExpr.ThisPtr -> if (imm > 0) "field_0x${imm.toString(16)}" else null
+                                    is RegExpr.ThisOffset -> if (b.offset + imm > 0) "field_0x${(b.offset + imm).toString(16)}" else null
+                                    else -> null
+                                }
+                                if (offHex != null) state.floatOffsets.add(offHex)
+                            }
+                            if (emitFullDisasm) {
+                                val mnem = if (isStore) "vstr" else "vldr"
+                                disasm.add("$addrTag:  $mnem fp_reg, [r$rn, #0x${imm.toString(16)}]")
+                            }
                         }
-                        if (emitFullDisasm) {
-                            val mnem = if (isStore) "vstr" else "vldr"
-                            disasm.add("$addrTag:  $mnem fp_reg, [r$rn, #0x${imm.toString(16)}]")
-                        }
+                    }
+
+                    // VMOV.F32 / VMOV.F64 Sd/Dd, #imm8
+                    (hw1 and 0xFFB0) == 0xEEB0 && (hw2 and 0x0EF0) == 0x0A00 -> {
+                        val imm8 = ((hw1 and 0xF) shl 4) or (hw2 and 0xF)
+                        val f = decodeVfpFloatImm8(imm8)
+                        if (f.isFinite() && floatConstants.size < 96) floatConstants.add(f)
+                        if (emitFullDisasm) disasm.add("$addrTag:  vmov.f32 fp_reg, #$f")
                     }
 
                     // TBB / TBH [Rn, Rm] jump table
@@ -472,6 +507,7 @@ object ThumbArmDecompiler {
                         val rd = (hw1 ushr 8) and 0x7
                         val imm8 = hw1 and 0xFF
                         regs[rd] = RegExpr.Const(imm8.toLong())
+                        if (intConstants.size < 128) intConstants.add(imm8)
                         if (emitFullDisasm) disasm.add("$addrTag:  movs r$rd, #0x${imm8.toString(16)} ($imm8)")
                     }
 
@@ -479,6 +515,7 @@ object ThumbArmDecompiler {
                     (hw1 and 0xF800) == 0x2800 -> {
                         val rn = (hw1 ushr 8) and 0x7
                         val imm8 = hw1 and 0xFF
+                        if (intConstants.size < 128) intConstants.add(imm8)
                         if (emitFullDisasm) disasm.add("$addrTag:  cmp r$rn, #0x${imm8.toString(16)}")
                     }
 
@@ -790,10 +827,20 @@ object ThumbArmDecompiler {
             calledFunctions = calledFunctions.toList(),
             referencedStrings = referencedStrings.toList(),
             accessedThisOffsets = sortedOffsets,
+            intConstants = intConstants.toList(),
+            floatConstants = floatConstants.toList(),
             wireOperations = wireOps,
             pseudocode = pseudo,
             disassembly = disasm
         )
+    }
+
+    private fun decodeVfpFloatImm8(imm8: Int): Float {
+        val sign = (imm8 ushr 7) and 1
+        val b6 = (imm8 ushr 6) and 1
+        val exp = ((b6 xor 1) shl 7) or (if (b6 == 1) 0x7C else 0x00) or ((imm8 ushr 4) and 0x3)
+        val frac = (imm8 and 0xF) shl 19
+        return Float.fromBits((sign shl 31) or (exp shl 23) or frac)
     }
 
     private fun decompileArm32(

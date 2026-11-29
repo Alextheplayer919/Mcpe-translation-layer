@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var chkDecompilePackets: CheckBox
     private lateinit var chkExtractRegistries: CheckBox
+    private lateinit var chkIncludeDex: CheckBox
     private lateinit var chkIncludeAllSymbols: CheckBox
     private lateinit var chkPrettyJson: CheckBox
     private lateinit var btnSelectApk: MaterialButton
@@ -40,7 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var txtOutputLog: TextView
 
-    private var latestExportedJson: File? = null
+    private var latestExportedBundleZip: File? = null
 
     private val openApkLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -50,12 +51,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val saveJsonLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+    private val saveBundleLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { destUri: Uri? ->
-        val srcFile = latestExportedJson
+        val srcFile = latestExportedBundleZip
         if (destUri != null && srcFile != null && srcFile.exists()) {
-            saveJsonToUri(srcFile, destUri)
+            saveFileToUri(srcFile, destUri)
         }
     }
 
@@ -65,6 +66,7 @@ class MainActivity : AppCompatActivity() {
 
         chkDecompilePackets = findViewById(R.id.chkDecompilePackets)
         chkExtractRegistries = findViewById(R.id.chkExtractRegistries)
+        chkIncludeDex = findViewById(R.id.chkIncludeDex)
         chkIncludeAllSymbols = findViewById(R.id.chkIncludeAllSymbols)
         chkPrettyJson = findViewById(R.id.chkPrettyJson)
         btnSelectApk = findViewById(R.id.btnSelectApk)
@@ -81,24 +83,23 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSaveJson.setOnClickListener {
-            val defaultName = "mcpe_0.15.10_libminecraftpe_re.json"
-            saveJsonLauncher.launch(defaultName)
+            saveBundleLauncher.launch("mcpe_0.15.10_re_bundle.zip")
         }
 
         btnShareJson.setOnClickListener {
-            val file = latestExportedJson
+            val file = latestExportedBundleZip
             if (file == null || !file.exists()) {
-                Toast.makeText(this, "No exported JSON available yet.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No exported bundle available yet.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val authority = "$packageName.fileprovider"
             val shareUri = FileProvider.getUriForFile(this, authority, file)
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
+                type = "application/zip"
                 putExtra(Intent.EXTRA_STREAM, shareUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(sendIntent, "Share Reverse-Engineered JSON"))
+            startActivity(Intent.createChooser(sendIntent, "Share MCPE 0.15.10 Multi-JSON Bundle"))
         }
     }
 
@@ -106,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         val options = ExtractionOptions(
             decompilePackets = chkDecompilePackets.isChecked,
             extractRegistries = chkExtractRegistries.isChecked,
+            includeDexAnalysis = chkIncludeDex.isChecked,
             includeAllSymbols = chkIncludeAllSymbols.isChecked,
             prettyPrint = chkPrettyJson.isChecked
         )
@@ -114,14 +116,15 @@ class MainActivity : AppCompatActivity() {
         layoutProgress.visibility = View.VISIBLE
         layoutExportActions.visibility = View.GONE
         progressBar.progress = 2
-        txtStatus.text = "Copying selected file into workspace..."
-        txtOutputLog.text = "Starting extraction..."
+        txtStatus.text = "Copying selected APK into workspace..."
+        txtOutputLog.text = "Starting multi-JSON reverse-engineering..."
 
         lifecycleScope.launch {
-            val workDir = File(cacheDir, "re_work")
+            val workDir = File(cacheDir, "re_work").apply { mkdirs() }
             val exportsDir = File(cacheDir, "exports").apply { mkdirs() }
-            val tempInput = File(workDir.apply { mkdirs() }, "selected_input.bin")
-            val outputJson = File(exportsDir, "mcpe_0.15.10_libminecraftpe_re.json")
+            val bundleDir = File(exportsDir, "mcpe_0.15.10_re_bundle")
+            val outputZip = File(exportsDir, "mcpe_0.15.10_re_bundle.zip")
+            val tempInput = File(workDir, "selected_input.bin")
 
             try {
                 val displayName = withContext(Dispatchers.IO) {
@@ -140,11 +143,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val summary = withContext(Dispatchers.Default) {
-                    TranslationLayerExtractor.analyzeAndExportJson(
+                    TranslationLayerExtractor.analyzeAndExportBundle(
                         inputFile = tempInput,
                         sourceDisplayName = displayName,
                         workDir = workDir,
-                        outputJsonFile = outputJson,
+                        bundleDir = bundleDir,
+                        outputBundleZipFile = outputZip,
                         options = options
                     ) { pct, msg ->
                         runOnUiThread {
@@ -154,12 +158,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                latestExportedJson = outputJson
+                latestExportedBundleZip = outputZip
                 layoutExportActions.visibility = View.VISIBLE
-                txtOutputLog.text = formatSummaryReport(displayName, summary, outputJson)
+                txtOutputLog.text = formatSummaryReport(displayName, summary, outputZip)
                 Toast.makeText(
                     this@MainActivity,
-                    "Extraction finished! Tap 'Save JSON to Device' to save.",
+                    "Extraction finished! Tap 'Save JSON Bundle (.zip)' to save all 7 JSONs.",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (e: Exception) {
@@ -179,7 +183,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveJsonToUri(srcFile: File, destUri: Uri) {
+    private fun saveFileToUri(srcFile: File, destUri: Uri) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -194,11 +198,11 @@ class MainActivity : AppCompatActivity() {
                         } ?: throw IllegalStateException("Could not open destination URI for writing.")
                     }
                 }
-                Toast.makeText(this@MainActivity, "JSON saved successfully!", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, "JSON bundle (.zip) saved!", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(
                     this@MainActivity,
-                    "Failed to save JSON: ${e.message}",
+                    "Failed to save bundle: ${e.message}",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -208,23 +212,28 @@ class MainActivity : AppCompatActivity() {
     private fun formatSummaryReport(
         sourceName: String,
         s: AnalysisReportSummary,
-        jsonFile: File
+        zipFile: File
     ): String = buildString {
-        appendLine("=== MCPE 0.15.10 Reverse-Engineering Complete ===")
+        appendLine("=== MCPE 0.15.10 Multi-JSON RE Bundle Complete ===")
         appendLine("Source File        : $sourceName")
         appendLine("Detected Version   : ${s.apkVersionName ?: "Unknown"}")
         appendLine("Target ABI         : ${s.abi}")
         appendLine("libminecraftpe.so  : ${formatBytes(s.soSizeBytes)}")
-        appendLine("Exported JSON Size : ${formatBytes(s.outputJsonSizeBytes)}")
+        appendLine("Bundle (.zip) Size : ${formatBytes(s.outputJsonSizeBytes)}")
+        appendLine()
+        appendLine("--- Split Domain JSON Files (inside .zip) ---")
+        for (sf in s.splitFiles) {
+            appendLine(" • ${sf.fileName} (${formatBytes(sf.sizeBytes)})")
+        }
         appendLine()
         appendLine("--- Extracted Translation-Layer Data ---")
-        appendLine("Total C++ Symbols  : ${s.totalSymbols}")
-        appendLine("Reconstructed VTs  : ${s.totalVtables}")
-        appendLine("Packet Classes     : ${s.packetsFound} (${s.packetsWithResolvedIds} IDs resolved, ${s.packetsWithWireLayouts} wire schemas)")
-        appendLine("Block Symbols      : ${s.blockSymbolsCount}")
-        appendLine("Item Symbols       : ${s.itemSymbolsCount}")
-        appendLine("Entity Symbols     : ${s.entitySymbolsCount}")
-        appendLine("Network/Stream Syms: ${s.networkSymbolsCount}")
+        appendLine("DEX Java Classes   : ${s.dexClassesCount} (${s.jniBindingsCount} JNI native bridges)")
+        appendLine("Total C++ Symbols  : ${s.totalSymbols} (${s.totalVtables} vtables)")
+        appendLine("Packet Specs       : ${s.packetsFound} (${s.packetsWithResolvedIds} IDs, ${s.packetsWithWireLayouts} wire layouts)")
+        appendLine("Block ID Mappings  : ${s.blockIdMappingsCount} (${s.blockSymbolsCount} block symbols)")
+        appendLine("Item ID Mappings   : ${s.itemIdMappingsCount} (${s.itemSymbolsCount} item symbols)")
+        appendLine("Entity ID Mappings : ${s.entityIdMappingsCount} (${s.entitySymbolsCount} entity symbols)")
+        appendLine("Biome ID Mappings  : ${s.biomeIdMappingsCount}")
         appendLine("Lang Localization  : ${s.langEntriesCount} keys")
         if (s.topSamplePackets.isNotEmpty()) {
             appendLine()
@@ -232,8 +241,8 @@ class MainActivity : AppCompatActivity() {
             s.topSamplePackets.forEach { appendLine(" • $it") }
         }
         appendLine()
-        appendLine("Cached JSON Path: ${jsonFile.absolutePath}")
-        appendLine("Tap 'Save JSON to Device' above to write it anywhere on your phone.")
+        appendLine("Cached Bundle: ${zipFile.absolutePath}")
+        appendLine("Tap 'Save JSON Bundle (.zip)' above to write it to your phone.")
     }
 
     private fun formatBytes(bytes: Long): String = when {
