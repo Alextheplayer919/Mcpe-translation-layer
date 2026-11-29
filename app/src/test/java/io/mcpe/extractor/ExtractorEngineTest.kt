@@ -761,18 +761,18 @@ class ExtractorEngineTest {
         img[4] = 2 // ELFCLASS64
         img[5] = 1 // ELFDATA2LSB
         img[6] = 1
-        buf.putShort(16, 3) // ET_DYN
-        buf.putShort(18, 183) // EM_AARCH64
+        buf.putShort(16, 3.toShort()) // ET_DYN
+        buf.putShort(18, 183.toShort()) // EM_AARCH64
         buf.putInt(20, 1)
         buf.putLong(24, 0x1000L)
         buf.putLong(32, 0x40L) // phoff
         buf.putLong(40, 0x4000L) // shoff
-        buf.putShort(52, 64)
-        buf.putShort(54, 56)
-        buf.putShort(56, 3) // 3 PT_LOADs
-        buf.putShort(58, 64)
-        buf.putShort(60, 6) // 6 section headers
-        buf.putShort(62, 5) // shstrndx
+        buf.putShort(52, 64.toShort())
+        buf.putShort(54, 56.toShort())
+        buf.putShort(56, 3.toShort()) // 3 PT_LOADs
+        buf.putShort(58, 64.toShort())
+        buf.putShort(60, 6.toShort()) // 6 section headers
+        buf.putShort(62, 5.toShort()) // shstrndx
 
         fun writePhdr64(idx: Int, flags: Int, off: Long, vaddr: Long, sz: Long) {
             val p = 0x40 + idx * 56

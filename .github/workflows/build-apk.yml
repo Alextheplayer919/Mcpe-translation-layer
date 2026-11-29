@@ -34,14 +34,18 @@ jobs:
 
       - name: Run Rust + Ghidra 12.2 Unit Tests & Build Host JNI Library
         run: |
-          if ! cargo test --manifest-path rust/mcpe_ghidra_rust/Cargo.toml -- --nocapture > /tmp/cargo_test.log 2>&1; then
+          if ! (cargo test --manifest-path rust/mcpe_ghidra_rust/Cargo.toml -- --nocapture && cargo build --release --lib --manifest-path rust/mcpe_ghidra_rust/Cargo.toml) > /tmp/cargo_test.log 2>&1; then
             cat /tmp/cargo_test.log
-            RUST_ERR=$(grep -E "^error|panicked at|FAILED" /tmp/cargo_test.log | head -n 12 | tr '\n' ' ')
-            echo "::error title=Rust Test/Compile Failure::$RUST_ERR"
+            python3 - <<'PY'
+          with open("/tmp/cargo_test.log", "r", errors="replace") as f:
+              lines = [l.rstrip() for l in f.readlines()]
+          tail = "\n".join(lines[-45:])[-3500:]
+          esc = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Rust Test/Compile Failure::{esc}")
+          PY
             exit 1
           fi
           cat /tmp/cargo_test.log
-          cargo build --release --lib --manifest-path rust/mcpe_ghidra_rust/Cargo.toml
 
       - name: Cross-Compile Rust + Ghidra 12.2 Native Libraries for Android (arm64-v8a, armeabi-v7a, x86_64)
         run: |
@@ -51,7 +55,7 @@ jobs:
             NDK_DIR=$(ls -1d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
           fi
           if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+            (yes || true) | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
             NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
           fi
           echo "Using Android NDK: $NDK_DIR"
@@ -90,12 +94,19 @@ jobs:
         run: |
           if ! gradle testDebugUnitTest --stacktrace > /tmp/gradle_test.log 2>&1; then
             cat /tmp/gradle_test.log
-            ERR_SUMMARY=$(grep -E "e: file://|AssertionError|FAILED|Exception" /tmp/gradle_test.log | head -n 12 | tr '\n' ' ')
-            echo "::error title=Gradle Test/Compile Failure::$ERR_SUMMARY"
-            if compgen -G "app/build/test-results/testDebugUnitTest/*.xml" > /dev/null; then
-              XML_MSG=$(grep -E "<failure" app/build/test-results/testDebugUnitTest/*.xml | head -n 5 | tr '\n' ' ')
-              echo "::error title=JUnit Failure Details::$XML_MSG"
-            fi
+            python3 - <<'PY'
+          import glob
+          with open("/tmp/gradle_test.log", "r", errors="replace") as f:
+              lines = [l.rstrip() for l in f.readlines()]
+          rel = [l for l in lines if any(k in l for k in ("e: file://", "AssertionError", "FAILED", "Exception", "Caused by:"))]
+          msg = "\n".join((rel[-20:] if rel else []) + ["---"] + lines[-25:])[-3500:]
+          for xp in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              txt = open(xp, "r", errors="replace").read()
+              if "<failure" in txt:
+                  msg += "\nXML: " + txt[txt.find("<failure"):txt.find("<failure")+1200]
+          esc = msg[-3800:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Gradle Test/Compile Failure::{esc}")
+          PY
             exit 1
           fi
           cat /tmp/gradle_test.log
