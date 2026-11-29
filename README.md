@@ -51,7 +51,7 @@ gradle testDebugUnitTest assembleDebug
 
 ## Exported Multi-JSON Bundle (`mcpe_0.15.10_re_bundle.zip`)
 
-In **v1.2.0**, the Android app exports **7 cleanly separated domain JSON files** inside `mcpe_0.15.10_re_bundle.zip` so each subsystem has its own focused file:
+In **v1.2.1**, the Android app exports **7 cleanly separated domain JSON files** inside `mcpe_0.15.10_re_bundle.zip` so each subsystem has its own focused file:
 
 | File | Contents |
 |---|---|

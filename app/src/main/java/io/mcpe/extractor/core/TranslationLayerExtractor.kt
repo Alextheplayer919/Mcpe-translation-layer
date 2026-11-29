@@ -23,6 +23,8 @@ import java.util.zip.ZipOutputStream
  */
 object TranslationLayerExtractor {
 
+    private const val SCHEMA_VERSION = "1.2.1"
+
     private val BLOCK_AND_WORLD_PACKET_NAMES = setOf(
         "FullChunkDataPacket",
         "UpdateBlockPacket",
@@ -422,7 +424,7 @@ object TranslationLayerExtractor {
         return RegistryAndMechanicsAnalyzer.decompileSubsystemMethods(
             elf = elf,
             roleLabel = "codec_or_auth",
-            maxMethods = 36,
+            maxMethods = 140,
             maxBytesCap = 4096L,
             predicate = { sym ->
                 val cls = sym.className ?: ""
@@ -442,7 +444,7 @@ object TranslationLayerExtractor {
         return RegistryAndMechanicsAnalyzer.decompileSubsystemMethods(
             elf = elf,
             roleLabel = "block_or_chunk_mechanic",
-            maxMethods = 36,
+            maxMethods = 64,
             maxBytesCap = 4096L,
             predicate = { sym ->
                 val d = sym.demangledName
@@ -467,7 +469,7 @@ object TranslationLayerExtractor {
         return RegistryAndMechanicsAnalyzer.decompileSubsystemMethods(
             elf = elf,
             roleLabel = "inventory_or_container_mechanic",
-            maxMethods = 42,
+            maxMethods = 96,
             maxBytesCap = 4096L,
             predicate = { sym ->
                 val d = sym.demangledName
@@ -505,7 +507,7 @@ object TranslationLayerExtractor {
         return RegistryAndMechanicsAnalyzer.decompileSubsystemMethods(
             elf = elf,
             roleLabel = "movement_or_entity_mechanic",
-            maxMethods = 42,
+            maxMethods = 64,
             maxBytesCap = 6144L,
             predicate = { sym ->
                 val d = sym.demangledName
@@ -548,7 +550,7 @@ object TranslationLayerExtractor {
         bundleFiles: List<SplitJsonFileEntry>
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("00_manifest_and_apk")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("Master index of the split MCPE 0.15.10 reverse-engineering JSON bundle + APK metadata, en_US-pocket.lang localizations & ELF32 header/sections.")
@@ -575,7 +577,7 @@ object TranslationLayerExtractor {
         dex: DexAnalysisResult
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("01_classes_dex")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("Reverse-engineered Android classes.dex Dalvik bytecode, static field constants, com.mojang.minecraftpe.* classes & Java-to-libminecraftpe.so JNI native bindings.")
@@ -638,7 +640,7 @@ object TranslationLayerExtractor {
         packets: List<PacketSpecification>
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("02_protocol_and_packets")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("Complete MCPE 0.15.10 (Protocol 84 / RakNet 7) packet framing, all 65 packet wire read/write schemas, PacketUtil codecs, NBT I/O & offline JWT Login codecs.")
@@ -668,7 +670,7 @@ object TranslationLayerExtractor {
         worldSyms: List<RegistrySymbolEntry>
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("03_blocks_and_world")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("MCPE 0.15.10 Block numeric IDs, Block::m* property arrays, AABB/collision, BlockEntity IDs, Biome IDs, LevelChunk 16x16x128 serialization, block/chunk packets & vanilla/blocks.json.")
@@ -722,7 +724,7 @@ object TranslationLayerExtractor {
         itemSyms: List<RegistrySymbolEntry>
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("04_items_and_inventory")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("MCPE 0.15.10 Item numeric IDs, ItemInstance wire codec, linked hotbar & window/container IDs (0x00, 0x78, 0x79, 0x7a), crafting/furnace, inventory packets & vanilla/items.json.")
@@ -779,7 +781,7 @@ object TranslationLayerExtractor {
         entitySyms: List<RegistrySymbolEntry>
     ) {
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("05_entities_and_movement")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("MCPE 0.15.10 EntityType numeric IDs, SynchedEntityData metadata keys & wire codec, SharedAttributes, Player/Mob/Entity movement physics & eye-height offsets, and movement/entity packets.")
@@ -798,6 +800,7 @@ object TranslationLayerExtractor {
             jw.name("keyId").value(md.keyId)
             jw.name("keyIdHex").value("0x%02x".format(md.keyId))
             jw.name("dataType").value(md.dataType)
+            jw.name("usageOrDefContext").value(md.initialValueHint)
             jw.name("callSiteHex").value(md.callSiteHex)
             jw.endObject()
         }
@@ -834,7 +837,7 @@ object TranslationLayerExtractor {
     ) {
         val is64 = elf.is64Bit
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("fileRole").value("06_vtables_and_symbols")
         jw.name("generatedAtUtc").value(generatedUtc)
         jw.name("purpose").value("Reconstructed C++ _ZTV* virtual method tables and complete demangled ELF symbol & file-offset table for libminecraftpe.so.")
@@ -987,6 +990,7 @@ object TranslationLayerExtractor {
             jw.name("idHex").value(m.id?.let { if (it in 0..255) "0x%02x".format(it) else "0x%04x".format(it) })
             if (m.rawConstructorId != null && m.rawConstructorId != m.id) {
                 jw.name("rawConstructorId").value(m.rawConstructorId)
+                jw.name("rawConstructorIdHex").value("0x%06x".format(m.rawConstructorId))
             }
             jw.name("name").value(m.name)
             jw.name("cppClass").value(m.cppClass)
@@ -1132,7 +1136,7 @@ object TranslationLayerExtractor {
     ) {
         val is64 = elf.is64Bit
         jw.beginObject()
-        jw.name("schemaVersion").value("1.2.0")
+        jw.name("schemaVersion").value(SCHEMA_VERSION)
         jw.name("generatedAtUtc").value(currentIsoUtc())
         jw.name("purpose").value("MCPE 0.15.10 (armeabi-v7a + classes.dex) reverse-engineered protocol, vtables, wire schemas, registries & offsets for 1.21.111 <-> 0.15.10 translation layer")
 

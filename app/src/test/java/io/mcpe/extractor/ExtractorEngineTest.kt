@@ -105,6 +105,8 @@ class ExtractorEngineTest {
             assertEquals(1, summary.jniBindingsCount)
             assertEquals(1, summary.blockIdMappingsCount)
             assertEquals(1, summary.itemIdMappingsCount)
+            assertEquals(1, summary.biomeIdMappingsCount)
+            assertEquals(1, summary.entityIdMappingsCount)
             assertEquals(7, summary.splitFiles.size)
             assertTrue(bundleZip.exists() && bundleZip.length() > 500L)
 
@@ -124,6 +126,7 @@ class ExtractorEngineTest {
                 )
 
                 val j00 = zf.getInputStream(zf.getEntry("00_manifest_and_apk.json")).bufferedReader().readText()
+                assertTrue(j00.contains("\"schemaVersion\": \"1.2.1\""))
                 assertTrue(j00.contains("\"tile.stone.name\": \"Stone\""))
                 assertTrue(j00.contains("\"container.chest\": \"Chest\""))
 
@@ -143,6 +146,9 @@ class ExtractorEngineTest {
                 assertTrue(j03.contains("\"name\": \"stone\""))
                 assertTrue(j03.contains("\"id\": 1"))
                 assertTrue(j03.contains("\"cppClass\": \"StoneBlock\""))
+                assertTrue(j03.contains("\"staticSymbol\": \"Block::mStone\""))
+                assertTrue(j03.contains("\"name\": \"Plains\""))
+                assertTrue(j03.contains("\"staticSymbol\": \"Biome::plains\""))
                 assertTrue(j03.contains("\"sound\": \"stone\""))
 
                 val j04 = zf.getInputStream(zf.getEntry("04_items_and_inventory.json")).bufferedReader().readText()
@@ -154,6 +160,11 @@ class ExtractorEngineTest {
                 val j05 = zf.getInputStream(zf.getEntry("05_entities_and_movement.json")).bufferedReader().readText()
                 assertTrue(j05.contains("\"className\": \"MovePlayerPacket\""))
                 assertTrue(j05.contains("\"packetIdHex\": \"0x10\""))
+                assertTrue(j05.contains("\"name\": \"Chicken\""))
+                assertTrue(j05.contains("\"rawConstructorIdHex\": \"0x00080a\""))
+                assertTrue(j05.contains("\"ownerClass\": \"Entity\""))
+                assertTrue(j05.contains("\"dataType\": \"Byte (0)\""))
+                assertTrue(j05.contains("\"usageOrDefContext\": \"defined in Entity::_init\""))
             }
         } finally {
             tempDir.deleteRecursively()
@@ -300,7 +311,7 @@ class ExtractorEngineTest {
         buf.position(shstrOff)
         buf.put(shstrBytes)
 
-        val dynstrOff = 0x200
+        val dynstrOff = 0x1000
         val dynStrings = StringTableBuilder()
         dynStrings.add("")
         val sProtoVer = dynStrings.add("_ZN15SharedConstants22NetworkProtocolVersionE")
@@ -319,6 +330,16 @@ class ExtractorEngineTest {
         val sInitItems = dynStrings.add("_ZN4Item9initItemsEv")
         val sRegItem = dynStrings.add("_Z12registerItemI10ShovelItemJRA12_KciEERT_DpOT0_")
         val sJniReg = dynStrings.add("Java_com_mojang_minecraftpe_MainActivity_nativeRegisterThis")
+        val sBlockMAir = dynStrings.add("_ZN5Block4mAirE")
+        val sBlockMStone = dynStrings.add("_ZN5Block6mStoneE")
+        val sInitBiomes = dynStrings.add("_ZN5Biome10initBiomesEv")
+        val sPlainsBiomeCtor = dynStrings.add("_ZN11PlainsBiomeC2Ei")
+        val sStrAssign = dynStrings.add("_ZNSs6assignEPKcj")
+        val sBiomePlains = dynStrings.add("_ZN5Biome6plainsE")
+        val sChickenGetType = dynStrings.add("_ZNK7Chicken15getEntityTypeIdEv")
+        val sEntityInit = dynStrings.add("_ZN6Entity5_initEv")
+        val sResizeToContain = dynStrings.add("_ZN17SynchedEntityData16_resizeToContainEh")
+        val sDataItemByteVt = dynStrings.add("_ZTV9DataItem2IaE")
         val dynstrBytes = dynStrings.toByteArray()
         buf.position(dynstrOff)
         buf.put(dynstrBytes)
@@ -327,9 +348,11 @@ class ExtractorEngineTest {
         // 0x900: NetworkProtocolVersion = 84
         // 0x910: "stone\0"
         // 0x920: "iron_shovel\0"
+        // 0x930: "Plains\0"
         buf.putInt(0x900, 84)
         putAsciiZ(buf, 0x910, "stone")
         putAsciiZ(buf, 0x920, "iron_shovel")
+        putAsciiZ(buf, 0x930, "Plains")
 
         // .text at 0x500:
         // 0x500: LoginPacket::getId() -> movs r0, #1 ; bx lr
@@ -344,9 +367,8 @@ class ExtractorEngineTest {
         buf.putShort(0x508, 0x2010.toShort())
         buf.putShort(0x50A, 0x4770.toShort())
 
-        // Helper stubs: 0x510 IsNetworkOrderInternal, 0x514 ReadBits, 0x518 ReverseBytes,
-        //               0x51C readLongString, 0x520 registerBlock, 0x524 registerItem, 0x528 JNI
-        for (off in intArrayOf(0x510, 0x514, 0x518, 0x51C, 0x520, 0x524, 0x528)) {
+        // Helper stubs: 0x510..0x534
+        for (off in intArrayOf(0x510, 0x514, 0x518, 0x51C, 0x520, 0x524, 0x528, 0x52C, 0x530, 0x534)) {
             buf.putShort(off, 0x4770.toShort())
         }
 
@@ -382,43 +404,63 @@ class ExtractorEngineTest {
         buf.putInt(0x5A8, 0xE08CF00F.toInt())
         buf.putInt(0x5AC, 0x51C - 0x5B0)
 
-        // 0x5C0: Block::initBlocks() calling registerBlock<StoneBlock>("stone", int&&=1)
-        //   0x5C0: push {r4, lr}             -> 0xB510
-        //   0x5C2: sub sp, #8                -> 0xB082
-        //   0x5C4: movs r3, #1               -> 0x2301 (blockId = 1)
-        //   0x5C6: str r3, [sp, #4]          -> 0x9301
-        //   0x5C8: movw r0, #0x0910          -> 0xF240 0x9010 ("stone" @ 0x910)
-        //   0x5CC: add r1, sp, #4            -> 0xA901 (&stackInt)
-        //   0x5CE: bl 0x520 (registerBlock)
-        //   0x5D2: add sp, #8                -> 0xB002
-        //   0x5D4: pop {r4, pc}              -> 0xBD10
-        buf.putShort(0x5C0, 0xB510.toShort())
-        buf.putShort(0x5C2, 0xB082.toShort())
-        buf.putShort(0x5C4, 0x2301.toShort())
-        buf.putShort(0x5C6, 0x9301.toShort())
-        putThumbMovw(buf, 0x5C8, 0, 0x0910)
-        buf.putShort(0x5CC, 0xA901.toShort())
-        putThumbBl(buf, 0x5CE, 0x520)
-        buf.putShort(0x5D2, 0xB002.toShort())
-        buf.putShort(0x5D4, 0xBD10.toShort())
+        // 0x5C0: Block::initBlocks() testing STRD dual stack store + ADD.W + .bss anchor offset (`Block::mStone` @ mAir+4)
+        buf.putShort(0x5C0, 0xB530.toShort()) // push {r4, r5, lr}
+        buf.putShort(0x5C2, 0xB083.toShort()) // sub sp, #12
+        buf.putShort(0x5C4, 0x2200.toShort()) // movs r2, #0
+        buf.putShort(0x5C6, 0x2301.toShort()) // movs r3, #1 (blockId = 1)
+        buf.putShort(0x5C8, 0xE9CD.toShort()) // strd r2, r3, [sp, #4] -> [sp+4]=0, [sp+8]=1
+        buf.putShort(0x5CA, 0x2301.toShort())
+        putThumbMovw(buf, 0x5CC, 4, 0x0A30)   // r4 = &Block::mAir (0xA30)
+        putThumbMovw(buf, 0x5D0, 5, 0x0910)   // r5 = "stone" (0x910)
+        buf.putShort(0x5D4, 0xEB05.toShort()) // add.w r0, r5, r2 -> "stone"
+        buf.putShort(0x5D6, 0x0002.toShort())
+        buf.putShort(0x5D8, 0xA902.toShort()) // add r1, sp, #8 (&stack[8] = 1)
+        putThumbBl(buf, 0x5DA, 0x520)         // bl registerBlock<StoneBlock>
+        buf.putShort(0x5DE, 0x6060.toShort()) // str r0, [r4, #4] -> Block::mStone (0xA34)
+        buf.putShort(0x5E0, 0xB003.toShort()) // add sp, #12
+        buf.putShort(0x5E2, 0xBD30.toShort()) // pop {r4, r5, pc}
 
-        // 0x5E0: Item::initItems() calling registerItem<ShovelItem>("iron_shovel", int&&=0 -> itemId=256)
-        buf.putShort(0x5E0, 0xB510.toShort())
-        buf.putShort(0x5E2, 0xB082.toShort())
-        buf.putShort(0x5E4, 0x2300.toShort()) // rawCtorId = 0 -> itemId = 256
-        buf.putShort(0x5E6, 0x9301.toShort())
-        putThumbMovw(buf, 0x5E8, 0, 0x0920)
-        buf.putShort(0x5EC, 0xA901.toShort())
-        putThumbBl(buf, 0x5EE, 0x524)
-        buf.putShort(0x5F2, 0xB002.toShort())
-        buf.putShort(0x5F4, 0xBD10.toShort())
+        // 0x5E8: Item::initItems() calling registerItem<ShovelItem>("iron_shovel", int&&=0 -> itemId=256)
+        buf.putShort(0x5E8, 0xB510.toShort())
+        buf.putShort(0x5EA, 0xB082.toShort())
+        buf.putShort(0x5EC, 0x2300.toShort()) // rawCtorId = 0 -> itemId = 256
+        buf.putShort(0x5EE, 0x9301.toShort())
+        putThumbMovw(buf, 0x5F0, 0, 0x0920)
+        buf.putShort(0x5F4, 0xA901.toShort())
+        putThumbBl(buf, 0x5F6, 0x524)
+        buf.putShort(0x5FA, 0xB002.toShort())
+        buf.putShort(0x5FC, 0xBD10.toShort())
 
-        // .data.rel.ro at 0xA00: _ZTV11LoginPacket
+        // 0x600: Biome::initBiomes() -> PlainsBiome(1) + std::string::assign("Plains") + store Biome::plains
+        buf.putShort(0x600, 0xB510.toShort()) // push {r4, lr}
+        putThumbMovw(buf, 0x602, 4, 0x0A38)   // r4 = &Biome::plains (0xA38)
+        buf.putShort(0x606, 0x2101.toShort()) // movs r1, #1
+        putThumbBl(buf, 0x608, 0x52C)         // bl PlainsBiome::PlainsBiome(int)
+        putThumbMovw(buf, 0x60C, 1, 0x0930)   // r1 = "Plains"
+        putThumbBl(buf, 0x610, 0x530)         // bl std::string::assign(char const*, uint)
+        buf.putShort(0x614, 0x6020.toShort()) // str r0, [r4, #0] -> Biome::plains
+        buf.putShort(0x616, 0xBD10.toShort()) // pop {r4, pc}
+
+        // 0x620: Chicken::getEntityTypeId() const -> movw r0, #0x080A ; bx lr
+        putThumbMovw(buf, 0x620, 0, 0x080A)
+        buf.putShort(0x624, 0x4770.toShort())
+
+        // 0x630: Entity::_init() -> loads _ZTV9DataItem2IaE (0xA40) + SynchedEntityData::_resizeToContain(0)
+        buf.putShort(0x630, 0xB510.toShort()) // push {r4, lr}
+        putThumbMovw(buf, 0x632, 4, 0x0A40)   // r4 = &_ZTV9DataItem2IaE
+        buf.putShort(0x636, 0xF8D4.toShort()) // ldr.w r2, [r4, #0]
+        buf.putShort(0x638, 0x2000.toShort())
+        buf.putShort(0x63A, 0x2100.toShort()) // movs r1, #0 (keyId = 0)
+        putThumbBl(buf, 0x63C, 0x534)         // bl SynchedEntityData::_resizeToContain(uchar)
+        buf.putShort(0x640, 0xBD10.toShort()) // pop {r4, pc}
+
+        // .data.rel.ro at 0xA00: _ZTV11LoginPacket + Block/Biome/DataItem symbols
         buf.putInt(0xA10, 0x501)
         buf.putInt(0xA18, 0x541)
 
         val dynsymOff = 0xB00
-        val symCount = 17
+        val symCount = 27
         writeElf32Sym(buf, dynsymOff + 0 * 16, 0, 0, 0, 0, 0)
         writeElf32Sym(buf, dynsymOff + 1 * 16, sProtoVer, 0x900, 4, 0x11, 2)
         writeElf32Sym(buf, dynsymOff + 2 * 16, sGetId, 0x501, 4, 0x12, 1)
@@ -431,11 +473,21 @@ class ExtractorEngineTest {
         writeElf32Sym(buf, dynsymOff + 9 * 16, sBatchRead, 0x581, 12, 0x12, 1)
         writeElf32Sym(buf, dynsymOff + 10 * 16, sReadLongStr, 0x51D, 2, 0x12, 1)
         writeElf32Sym(buf, dynsymOff + 11 * 16, sMoveGetId, 0x509, 4, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 12 * 16, sInitBlocks, 0x5C1, 22, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 12 * 16, sInitBlocks, 0x5C1, 36, 0x12, 1)
         writeElf32Sym(buf, dynsymOff + 13 * 16, sRegBlock, 0x521, 2, 0x12, 1)
-        writeElf32Sym(buf, dynsymOff + 14 * 16, sInitItems, 0x5E1, 22, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 14 * 16, sInitItems, 0x5E9, 22, 0x12, 1)
         writeElf32Sym(buf, dynsymOff + 15 * 16, sRegItem, 0x525, 2, 0x12, 1)
         writeElf32Sym(buf, dynsymOff + 16 * 16, sJniReg, 0x529, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 17 * 16, sBlockMAir, 0xA30, 4, 0x11, 3)
+        writeElf32Sym(buf, dynsymOff + 18 * 16, sBlockMStone, 0xA34, 4, 0x11, 3)
+        writeElf32Sym(buf, dynsymOff + 19 * 16, sInitBiomes, 0x601, 24, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 20 * 16, sPlainsBiomeCtor, 0x52D, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 21 * 16, sStrAssign, 0x531, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 22 * 16, sBiomePlains, 0xA38, 4, 0x11, 3)
+        writeElf32Sym(buf, dynsymOff + 23 * 16, sChickenGetType, 0x621, 6, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 24 * 16, sEntityInit, 0x631, 18, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 25 * 16, sResizeToContain, 0x535, 2, 0x12, 1)
+        writeElf32Sym(buf, dynsymOff + 26 * 16, sDataItemByteVt, 0xA40, 24, 0x11, 3)
 
         val phOff = 0x40
         buf.putInt(phOff + 0, 1)
@@ -451,7 +503,7 @@ class ExtractorEngineTest {
         writeElf32Shdr(buf, shOff + 0 * 40, shNull, 0, 0, 0, 0, 0, 0, 0)
         writeElf32Shdr(buf, shOff + 1 * 40, shText, 1, 6, 0x500, 0x500, 0x200, 0, 0)
         writeElf32Shdr(buf, shOff + 2 * 40, shRodata, 1, 2, 0x900, 0x900, 0x80, 0, 0)
-        writeElf32Shdr(buf, shOff + 3 * 40, shDataRelRo, 1, 3, 0xA00, 0xA00, 0x40, 0, 0)
+        writeElf32Shdr(buf, shOff + 3 * 40, shDataRelRo, 1, 3, 0xA00, 0xA00, 0x80, 0, 0)
         writeElf32Shdr(buf, shOff + 4 * 40, shDynsym, 11, 2, dynsymOff, dynsymOff, symCount * 16, 5, 16)
         writeElf32Shdr(buf, shOff + 5 * 40, shDynstr, 3, 2, dynstrOff, dynstrOff, dynstrBytes.size, 0, 0)
         writeElf32Shdr(buf, shOff + 6 * 40, shShstrtab, 3, 0, 0, shstrOff, shstrBytes.size, 0, 0)

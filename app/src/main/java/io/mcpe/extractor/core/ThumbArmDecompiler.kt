@@ -465,12 +465,119 @@ object ThumbArmDecompiler {
                     }
 
                     // TBB / TBH [Rn, Rm] jump table
-                    (hw1 and 0xFFF0) == 0xE8D0 && (hw2 and 0xFFF0) == 0xF000 -> {
+                    (hw1 and 0xFFF0) == 0xE8D0 && (hw2 and 0xFFE0) == 0xF000 -> {
                         val isTbh = (hw2 and 0x0010) != 0
                         val rn = hw1 and 0xF
                         val rm = hw2 and 0xF
                         if (emitFullDisasm) {
                             disasm.add("$addrTag:  ${if (isTbh) "tbh" else "tbb"} [r$rn, r$rm${if (isTbh) ", lsl #1" else ""}]")
+                        }
+                    }
+
+                    // STRD / LDRD Rt, Rt2, [Rn, #+-imm8*4]
+                    (hw1 and 0xFE40) == 0xE840 && (hw1 and 0x0120) != 0 -> {
+                        val isLoad = (hw1 and 0x0010) != 0
+                        val addBit = (hw1 and 0x0080) != 0
+                        val rn = hw1 and 0xF
+                        val rt = (hw2 ushr 12) and 0xF
+                        val rt2 = (hw2 ushr 8) and 0xF
+                        val imm = (hw2 and 0xFF) * 4 * (if (addBit) 1 else -1)
+                        if (isLoad) {
+                            regs[rt] = loadFromExpr(elf, regs[rn], imm, 32, false, accessedOffsets)
+                            regs[rt2] = loadFromExpr(elf, regs[rn], imm + 4, 32, false, accessedOffsets)
+                            if (emitFullDisasm) disasm.add("$addrTag:  ldrd r$rt, r$rt2, [r$rn, #0x${imm.toString(16)}]")
+                        } else {
+                            noteStoreToExpr(regs[rn], imm, accessedOffsets)
+                            noteStoreToExpr(regs[rn], imm + 4, accessedOffsets)
+                            if (emitFullDisasm) disasm.add("$addrTag:  strd r$rt, r$rt2, [r$rn, #0x${imm.toString(16)}]")
+                        }
+                    }
+
+                    // UBFX / SBFX Rd, Rn, #lsb, #width
+                    ((hw1 and 0xFBF0) == 0xF3C0 || (hw1 and 0xFBF0) == 0xF340) && (hw2 and 0x8000) == 0 -> {
+                        val isUnsigned = (hw1 and 0x0080) != 0
+                        val rn = hw1 and 0xF
+                        val rd = (hw2 ushr 8) and 0xF
+                        val lsb = (((hw2 ushr 12) and 0x7) shl 2) or ((hw2 ushr 6) and 0x3)
+                        val width = (hw2 and 0x1F) + 1
+                        regs[rd] = RegExpr.Unknown
+                        if (emitFullDisasm) {
+                            disasm.add("$addrTag:  ${if (isUnsigned) "ubfx" else "sbfx"} r$rd, r$rn, #$lsb, #$width")
+                        }
+                    }
+
+                    // Bitwise immediate: AND.W / BIC.W / ORR.W / EOR.W / TST.W
+                    (hw1 and 0xFB00) == 0xF000 && (hw2 and 0x8000) == 0 && ((hw1 ushr 5) and 0x7) in intArrayOf(0, 1, 2, 4) -> {
+                        val opKind = (hw1 ushr 5) and 0x7
+                        val rn = hw1 and 0xF
+                        val rd = (hw2 ushr 8) and 0xF
+                        val imm = decodeThumbModifiedImm(hw1, hw2).toInt()
+                        if (intConstants.size < 128) intConstants.add(imm)
+                        val mnem = when (opKind) {
+                            0 -> if (rd == 15) "tst.w" else "and.w"
+                            1 -> "bic.w"
+                            2 -> "orr.w"
+                            else -> "eor.w"
+                        }
+                        if (rd != 15) regs[rd] = RegExpr.Unknown
+                        if (emitFullDisasm) {
+                            if (rd == 15) {
+                                disasm.add("$addrTag:  $mnem r$rn, #0x${imm.toUInt().toString(16)}")
+                            } else {
+                                disasm.add("$addrTag:  $mnem r$rd, r$rn, #0x${imm.toUInt().toString(16)}")
+                            }
+                        }
+                    }
+
+                    // Data-processing shifted register: AND.W / BIC.W / ORR.W / EOR.W / ADD.W / SUB.W
+                    (hw1 and 0xFE00) == 0xEA00 && (hw2 and 0x8000) == 0 -> {
+                        val op = (hw1 ushr 5) and 0xF
+                        val rn = hw1 and 0xF
+                        val rd = (hw2 ushr 8) and 0xF
+                        val rm = hw2 and 0xF
+                        val shiftImm = (((hw2 ushr 12) and 0x7) shl 2) or ((hw2 ushr 6) and 0x3)
+                        val shiftType = (hw2 ushr 4) and 0x3
+                        val shiftName = arrayOf("lsl", "lsr", "asr", "ror")[shiftType]
+                        val mnem = when (op) {
+                            0 -> if (rd == 15) "tst.w" else "and.w"
+                            1 -> "bic.w"
+                            2 -> if (rn == 15) "mov.w" else "orr.w"
+                            4 -> if (rd == 15) "teq.w" else "eor.w"
+                            8 -> if (rd == 15) "cmn.w" else "add.w"
+                            13 -> if (rd == 15) "cmp.w" else "sub.w"
+                            else -> "dp_$op.w"
+                        }
+                        if (rd != 15) {
+                            regs[rd] = if (op == 8 && shiftImm == 0 && regs[rm] is RegExpr.Const) {
+                                addOffsetToExpr(elf, regs[rn], (regs[rm] as RegExpr.Const).value.toInt(), accessedOffsets, referencedStrings)
+                            } else if (op == 2 && rn == 15 && shiftImm == 0) {
+                                regs[rm]
+                            } else {
+                                RegExpr.Unknown
+                            }
+                        }
+                        if (emitFullDisasm) {
+                            val shiftSuffix = if (shiftImm > 0) ", $shiftName #$shiftImm" else ""
+                            if (rd == 15) {
+                                disasm.add("$addrTag:  $mnem r$rn, r$rm$shiftSuffix")
+                            } else if (rn == 15 && op == 2) {
+                                disasm.add("$addrTag:  $mnem r$rd, r$rm$shiftSuffix")
+                            } else {
+                                disasm.add("$addrTag:  $mnem r$rd, r$rn, r$rm$shiftSuffix")
+                            }
+                        }
+                    }
+
+                    // LDM.W / STM.W Rn[!], {reglist}
+                    (hw1 and 0xFFD0) == 0xE890 || (hw1 and 0xFFD0) == 0xE880 -> {
+                        val isLoad = (hw1 and 0x0010) != 0
+                        val wback = (hw1 and 0x0020) != 0
+                        val rn = hw1 and 0xF
+                        if (isLoad) {
+                            for (r in 0..14) if ((hw2 and (1 shl r)) != 0) regs[r] = RegExpr.Unknown
+                        }
+                        if (emitFullDisasm) {
+                            disasm.add("$addrTag:  ${if (isLoad) "ldm.w" else "stm.w"} r$rn${if (wback) "!" else ""}, {regmask=0x${hw2.toString(16)}}")
                         }
                     }
 
@@ -502,6 +609,76 @@ object ThumbArmDecompiler {
                 // 16-bit Thumb instruction
                 val addrTag = vaddr.toHex32()
                 when {
+                    // LSLS / LSRS / ASRS Rd, Rm, #imm5 (0x0000..0x17FF; imm5=0 LSLS is MOVS Rd, Rm!)
+                    (hw1 and 0xE000) == 0x0000 && (hw1 and 0x1800) != 0x1800 -> {
+                        val op = (hw1 ushr 11) and 0x3
+                        val imm5 = (hw1 ushr 6) and 0x1F
+                        val rm = (hw1 ushr 3) and 0x7
+                        val rd = hw1 and 0x7
+                        if (op == 0 && imm5 == 0) {
+                            regs[rd] = regs[rm]
+                            if (emitFullDisasm) disasm.add("$addrTag:  movs r$rd, r$rm")
+                        } else {
+                            regs[rd] = RegExpr.Unknown
+                            if (emitFullDisasm) {
+                                val mnem = arrayOf("lsls", "lsrs", "asrs")[op]
+                                disasm.add("$addrTag:  $mnem r$rd, r$rm, #$imm5")
+                            }
+                        }
+                    }
+
+                    // ADDS / SUBS Rd, Rn, Rm (0x1800..0x1BFF)
+                    (hw1 and 0xFC00) == 0x1800 -> {
+                        val isSub = ((hw1 ushr 9) and 1) == 1
+                        val rm = (hw1 ushr 6) and 0x7
+                        val rn = (hw1 ushr 3) and 0x7
+                        val rd = hw1 and 0x7
+                        regs[rd] = if (!isSub && regs[rm] is RegExpr.Const) {
+                            addOffsetToExpr(elf, regs[rn], (regs[rm] as RegExpr.Const).value.toInt(), accessedOffsets, referencedStrings)
+                        } else {
+                            RegExpr.Unknown
+                        }
+                        if (emitFullDisasm) {
+                            disasm.add("$addrTag:  ${if (isSub) "subs" else "adds"} r$rd, r$rn, r$rm")
+                        }
+                    }
+
+                    // SXTH / SXTB / UXTH / UXTB Rd, Rm (0xB200..0xB2FF)
+                    (hw1 and 0xFF00) == 0xB200 -> {
+                        val kind = (hw1 ushr 6) and 0x3
+                        val rm = (hw1 ushr 3) and 0x7
+                        val rd = hw1 and 0x7
+                        val cur = (regs[rm] as? RegExpr.Const)?.value
+                        regs[rd] = if (cur != null) {
+                            val v = when (kind) {
+                                0 -> cur.toShort().toLong()
+                                1 -> cur.toByte().toLong()
+                                2 -> cur and 0xFFFFL
+                                else -> cur and 0xFFL
+                            }
+                            RegExpr.Const(v)
+                        } else {
+                            regs[rm]
+                        }
+                        if (emitFullDisasm) {
+                            val mnem = arrayOf("sxth", "sxtb", "uxth", "uxtb")[kind]
+                            disasm.add("$addrTag:  $mnem r$rd, r$rm")
+                        }
+                    }
+
+                    // IT / NOP hints (0xBF00..0xBFFF)
+                    (hw1 and 0xFF00) == 0xBF00 -> {
+                        if (emitFullDisasm) {
+                            val mask = hw1 and 0xF
+                            if (mask == 0) {
+                                disasm.add("$addrTag:  nop")
+                            } else {
+                                val cond = COND_NAMES[(hw1 ushr 4) and 0xF]
+                                disasm.add("$addrTag:  it_$mask $cond")
+                            }
+                        }
+                    }
+
                     // MOVS Rd, #imm8
                     (hw1 and 0xF800) == 0x2000 -> {
                         val rd = (hw1 ushr 8) and 0x7
