@@ -61,6 +61,16 @@ struct VtableSlotExport {
     is_thumb: bool,
     is_pure_virtual: bool,
     resolved_name: String,
+    /// Explicit candidate record: a slot label is not presented as a verified C++ method name.
+    candidate_name: String,
+    class: String,
+    address_hex: String,
+    file_offset_hex: Option<String>,
+    return_type: Option<String>,
+    confidence: String,
+    status: String,
+    evidence: Vec<String>,
+    other_vtable_associations: usize,
 }
 
 #[derive(Serialize)]
@@ -244,6 +254,29 @@ pub fn analyze_121111_and_write_json(
                         } else {
                             resolve_callee_display_name(s.target_vaddr, &elf, &rtti_db, &custom_fn_names)
                         };
+                        let owners = rtti_db
+                            .method_owner_candidates
+                            .get(&s.target_vaddr)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let symbol_name = s
+                            .demangled_name
+                            .as_ref()
+                            .filter(|name| !name.is_empty())
+                            .cloned();
+                        let candidate_name = symbol_name.unwrap_or_else(|| {
+                            format!("{}::vslot_{}", vt.class_name, s.slot_index)
+                        });
+                        let mut evidence = vec![
+                            "RTTI class association".to_string(),
+                            "vtable slot membership".to_string(),
+                        ];
+                        if owners.len() > 1 {
+                            evidence.push("same implementation address appears in multiple vtable slots".to_string());
+                        }
+                        if s.symbol_name.is_some() {
+                            evidence.push("ELF symbol entry".to_string());
+                        }
                         VtableSlotExport {
                             slot_index: s.slot_index,
                             slot_vaddr_hex: format_hex(s.slot_vaddr, elf.is_64bit),
@@ -251,6 +284,25 @@ pub fn analyze_121111_and_write_json(
                             is_thumb: s.is_thumb,
                             is_pure_virtual: s.is_pure_virtual,
                             resolved_name: resolved,
+                            candidate_name,
+                            class: vt.class_name.clone(),
+                            address_hex: format_hex(s.target_vaddr, elf.is_64bit),
+                            file_offset_hex: elf
+                                .vaddr_to_offset(s.target_vaddr)
+                                .map(|offset| format_hex(offset as u64, elf.is_64bit)),
+                            return_type: None,
+                            confidence: if s.demangled_name.as_ref().is_some_and(|name| !name.is_empty()) {
+                                "symbol_backed".to_string()
+                            } else {
+                                "unverified".to_string()
+                            },
+                            status: if s.demangled_name.as_ref().is_some_and(|name| !name.is_empty()) {
+                                "symbol_name".to_string()
+                            } else {
+                                "candidate".to_string()
+                            },
+                            evidence,
+                            other_vtable_associations: owners.len().saturating_sub(1),
                         }
                     })
                     .collect();
