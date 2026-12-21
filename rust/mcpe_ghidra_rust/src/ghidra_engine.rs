@@ -50,6 +50,8 @@ pub struct GhidraDecompiledFunction {
     pub role: String,
     pub mangled_symbol: String,
     pub demangled_symbol: String,
+    /// All RTTI/vtable owner classes associated with this implementation address.
+    pub class_associations: Vec<String>,
     pub virtual_address: u64,
     pub virtual_address_hex: String,
     pub file_offset_hex: Option<String>,
@@ -464,6 +466,7 @@ pub fn decompile_function_with_ghidra(
         role: role.to_string(),
         mangled_symbol: mangled,
         demangled_symbol: display_name.to_string(),
+        class_associations: candidate_owner_classes(entry_vaddr, display_name, rtti_db),
         virtual_address: entry_vaddr,
         virtual_address_hex: format_hex(entry_vaddr, elf.is_64bit),
         file_offset_hex: elf
@@ -638,16 +641,12 @@ fn push_unique_limited<T: PartialEq>(values: &mut Vec<T>, value: T, limit: usize
     }
 }
 
-/// Returns receiver offsets supported by the RTTI/vtable layout for every plausible owner.
-///
-/// A primary vtable proves a vptr at receiver offset zero. Secondary tables contribute
-/// possible secondary-vptr offsets, but those remain lower-confidence because a function's
-/// incoming `this` may already have been adjusted to a base subobject.
-fn known_vptr_offsets_for_method(
+/// Returns all plausible owning classes without arbitrarily choosing an alias.
+fn candidate_owner_classes(
     entry_vaddr: u64,
     display_name: &str,
     rtti_db: &RttiVtableDatabase,
-) -> BTreeMap<u64, Vec<String>> {
+) -> Vec<String> {
     let mut owners: Vec<String> = rtti_db
         .method_owner_candidates
         .get(&entry_vaddr)
@@ -666,6 +665,20 @@ fn known_vptr_offsets_for_method(
 
     owners.sort();
     owners.dedup();
+    owners
+}
+
+/// Returns receiver offsets supported by the RTTI/vtable layout for every plausible owner.
+///
+/// A primary vtable proves a vptr at receiver offset zero. Secondary tables contribute
+/// possible secondary-vptr offsets, but those remain lower-confidence because a function's
+/// incoming `this` may already have been adjusted to a base subobject.
+fn known_vptr_offsets_for_method(
+    entry_vaddr: u64,
+    display_name: &str,
+    rtti_db: &RttiVtableDatabase,
+) -> BTreeMap<u64, Vec<String>> {
+    let owners = candidate_owner_classes(entry_vaddr, display_name, rtti_db);
     if owners.is_empty() {
         return BTreeMap::new();
     }
