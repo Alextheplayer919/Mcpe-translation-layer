@@ -846,18 +846,27 @@ fn classify_minecraft_namespaced_registries(
 
     for (str_vaddr, full_id, fn_opt, xref_count) in raw_records {
         let short = full_id.strip_prefix("minecraft:").unwrap_or(&full_id).to_string();
-        let cat_idx = seed_domain_for_identifier(&short).unwrap_or_else(|| {
+        let cat_idx = seed_domain_for_identifier(&short).or_else(|| {
             if let Some(fn_start) = fn_opt {
                 if let Some(votes) = fn_votes.get(&fn_start) {
-                    if let Some((best_i, &best_v)) = votes.iter().enumerate().max_by_key(|&(_, v)| v) {
-                        if best_v >= 2 {
-                            return best_i;
+                    if let Some((best_i, &best_v)) =
+                        votes.iter().enumerate().max_by_key(|&(_, v)| v)
+                    {
+                        // Require a clear, repeated signal. Ties and weak votes stay unknown.
+                        let tied_for_best = votes.iter().filter(|&&v| v == best_v).count() > 1;
+                        if best_v >= 2 && !tied_for_best {
+                            return Some(best_i);
                         }
                     }
                 }
             }
             guess_fallback_domain(&short)
         });
+
+        // Do not silently classify unknown registry identifiers as blocks.
+        let Some(cat_idx) = cat_idx else {
+            continue;
+        };
 
         let domain_str = match cat_idx {
             0 => "block",
@@ -866,7 +875,7 @@ fn classify_minecraft_namespaced_registries(
             3 => "entity",
             4 => "attribute",
             5 => "biome",
-            _ => "block",
+            _ => continue,
         };
 
         let entry = NamespacedRegistryEntry {
@@ -1018,7 +1027,7 @@ fn seed_domain_for_identifier(short: &str) -> Option<usize> {
         || short.ends_with("_hills")
         || short.ends_with("_ocean")
         || short.ends_with("_forest")
-        || short.ends_with("_ wastes")
+        || short.ends_with("_wastes")
         || matches!(
             short,
             "plains"
@@ -1115,11 +1124,20 @@ fn seed_domain_for_identifier(short: &str) -> Option<usize> {
     None
 }
 
-fn guess_fallback_domain(short: &str) -> usize {
-    if short.contains("sword") || short.contains("shovel") || short.contains("apple") || short.contains("arrow") {
-        2
+fn guess_fallback_domain(short: &str) -> Option<usize> {
+    // Only classify identifiers with a relatively specific item-name signal.
+    // Unknown names must not default to the block registry.
+    if short.contains("sword")
+        || short.contains("shovel")
+        || short.contains("pickaxe")
+        || short.contains("axe")
+        || short.contains("hoe")
+        || short.contains("apple")
+        || short.contains("arrow")
+    {
+        Some(2)
     } else {
-        0
+        None
     }
 }
 
