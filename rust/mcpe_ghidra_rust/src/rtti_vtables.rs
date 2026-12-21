@@ -48,6 +48,9 @@ pub struct RecoveredVtable {
 
 pub struct RttiVtableDatabase {
     pub rtti_by_vaddr: BTreeMap<u64, RecoveredRtti>,
+    /// All recovered vtables, including secondary tables for multiple-inheritance subobjects.
+    pub all_vtables: Vec<RecoveredVtable>,
+    /// Best primary (offset_to_top == 0) vtable per class for legacy/simple lookups.
     pub primary_vtables_by_class: BTreeMap<String, RecoveredVtable>,
     pub vtable_by_address_point: BTreeMap<u64, String>,
     pub method_owner_hints: HashMap<u64, (String, usize)>,
@@ -219,6 +222,7 @@ impl RttiVtableDatabase {
 
         // Step 3: Scan .data.rel.ro / .data for vtables:
         // [ vtable_header_vaddr: offset_to_top (0 for primary), +ptr_sz: rtti_ptr, +2*ptr_sz: slot[0], ... ]
+        let mut all_vtables: Vec<RecoveredVtable> = Vec::new();
         let mut primary_vtables_by_class: BTreeMap<String, RecoveredVtable> = BTreeMap::new();
         let mut vtable_by_address_point: BTreeMap<u64, String> = BTreeMap::new();
 
@@ -326,26 +330,27 @@ impl RttiVtableDatabase {
                     if let Some(rtti) = rtti_by_vaddr.get(&rtti_ptr) {
                         let ancestry = build_ancestry_chain(rtti_ptr, &rtti_by_vaddr);
                         vtable_by_address_point.insert(address_point, rtti.class_name.clone());
+                        let recovered = RecoveredVtable {
+                            class_name: rtti.class_name.clone(),
+                            raw_zts: rtti.raw_zts.clone(),
+                            vtable_header_vaddr: header_vaddr,
+                            address_point_vaddr: address_point,
+                            rtti_vaddr: rtti_ptr,
+                            offset_to_top,
+                            base_classes: rtti.base_class_names.clone(),
+                            ancestry_chain: ancestry,
+                            slots,
+                        };
+                        // Keep every address point. Secondary vtables describe distinct base
+                        // subobjects and can contain useful overrides/this-adjusting thunks.
+                        all_vtables.push(recovered.clone());
                         if offset_to_top == 0 {
                             let replace = primary_vtables_by_class
                                 .get(&rtti.class_name)
-                                .map(|existing| slots.len() > existing.slots.len())
+                                .map(|existing| recovered.slots.len() > existing.slots.len())
                                 .unwrap_or(true);
                             if replace {
-                                primary_vtables_by_class.insert(
-                                    rtti.class_name.clone(),
-                                    RecoveredVtable {
-                                        class_name: rtti.class_name.clone(),
-                                        raw_zts: rtti.raw_zts.clone(),
-                                        vtable_header_vaddr: header_vaddr,
-                                        address_point_vaddr: address_point,
-                                        rtti_vaddr: rtti_ptr,
-                                        offset_to_top,
-                                        base_classes: rtti.base_class_names.clone(),
-                                        ancestry_chain: ancestry,
-                                        slots,
-                                    },
-                                );
+                                primary_vtables_by_class.insert(rtti.class_name.clone(), recovered);
                             }
                         }
                     }
@@ -409,20 +414,19 @@ impl RttiVtableDatabase {
                 }
                 if !slots.is_empty() {
                     vtable_by_address_point.insert(address_point, class_name.clone());
-                    primary_vtables_by_class.insert(
-                        class_name.clone(),
-                        RecoveredVtable {
-                            class_name: class_name.clone(),
-                            raw_zts,
-                            vtable_header_vaddr: sym.vaddr,
-                            address_point_vaddr: address_point,
-                            rtti_vaddr: elf.read_relocated_ptr(sym.vaddr + ptr_sz).unwrap_or(0),
-                            offset_to_top: 0,
-                            base_classes: Vec::new(),
-                            ancestry_chain: vec![class_name],
-                            slots,
-                        },
-                    );
+                    let recovered = RecoveredVtable {
+                        class_name: class_name.clone(),
+                        raw_zts,
+                        vtable_header_vaddr: sym.vaddr,
+                        address_point_vaddr: address_point,
+                        rtti_vaddr: elf.read_relocated_ptr(sym.vaddr + ptr_sz).unwrap_or(0),
+                        offset_to_top: 0,
+                        base_classes: Vec::new(),
+                        ancestry_chain: vec![class_name.clone()],
+                        slots,
+                    };
+                    all_vtables.push(recovered.clone());
+                    primary_vtables_by_class.insert(class_name, recovered);
                 }
             }
         }
@@ -447,6 +451,7 @@ impl RttiVtableDatabase {
 
         RttiVtableDatabase {
             rtti_by_vaddr,
+            all_vtables,
             primary_vtables_by_class,
             vtable_by_address_point,
             method_owner_hints,
