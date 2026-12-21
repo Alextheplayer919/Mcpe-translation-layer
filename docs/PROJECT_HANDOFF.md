@@ -288,3 +288,107 @@ The following is the proposed standard record format for recovered native symbol
 6. Keep records build-specific and make the address convention explicit in the exported format.
 
 This schema is a proposed output contract. It still needs to be implemented in the Rust analysis model, JSON exporter, Android inspector and regression tests.
+
+
+
+## Second test cycle — Bedrock 1.21.111.1 report and export fixes (2026-12-21)
+
+### Test input and evidence
+
+The user supplied `mcpe_1.21.111.1_re_bundle.zip`, generated from an ARM64 Bedrock APK. The manifest in that bundle identifies:
+
+- APK version: `1.21.111.1`
+- Analysis profile: `bedrock_1_21_111_modern`
+- ABI: `arm64-v8a`
+- Native library: `libminecraftpe.so`
+- Native library size: 280,201,408 bytes
+- Native library SHA-256: `65b9a43178a8b2cde19b6e000613b1453f8f2ea964b094faaf6e206ef041fed1`
+- Reported dynamic-symbol count: 88,687
+- Reported `.eh_frame` function count: 650,764
+- RTTI classes: 51,651
+- Recovered vtables reported by the old exporter: 47,469
+
+The old `06_vtables_and_symbols.json` contained 6,000 vtables and 15,000 symbol entries. This was an exporter-side cap, not evidence that the recovery engine found only those records. The 6,000 exported tables contained 79,986 virtual slots; 76,257 were still generically labelled `vslot_N` (about 95.3%). The report did not establish a recovered `Player::getHealth()` symbol.
+
+The user bundle therefore demonstrated that the extraction pipeline generated substantial structural data, but also exposed data loss in the final export. The bundle predates the changes in this section and must not be presented as output from the new exporter.
+
+### Changes made after reviewing that test
+
+#### 1. Complete, paged vtable export
+
+Files:
+- `rust/mcpe_ghidra_rust/src/inspector.rs`
+- `rust/mcpe_ghidra_rust/src/bedrock_121111.rs`
+- `app/src/main/java/io/mcpe/extractor/core/Bedrock121111BundleExporter.kt`
+
+The prior native exporter read only `primary_vtables_by_class`, applied a 6,000/1,500 table cap, and truncated every table to 96 slots. The full-export option now reads `RttiVtableDatabase::all_vtables`, so secondary base-subobject vtables preserved by the first change are included too. It no longer truncates slots within each exported vtable.
+
+Each vtable record now also identifies:
+- the vtable header address separately from the address point;
+- `offset_to_top`;
+- whether the table is secondary;
+- the base classes and ancestry already recovered;
+- every recovered slot, with the current resolved-name value.
+
+Vtable records are written to bounded sidecar pages of 256 tables, avoiding construction of one huge native JSON array. The Android exporter parses one page at a time and streams the records into `06_vtables_and_symbols.json`.
+
+#### 2. Complete ELF symbol export, with accurate naming
+
+The previous exported field was called `dynsymSymbols`, but its source was `MappedElf::all_symbols`, which can contain records from both `.dynsym` and `.symtab`. The output field is now named `symbols` to avoid claiming all entries came only from `.dynsym`.
+
+With the full-export option enabled, all eligible entries from `all_symbols` are written in pages of 2,048 records. Limited mode retains the 15,000-entry cap. The flag is now named `includeAllSymbols` / `include_all_symbols` through the Kotlin and JNI bridge to describe what it actually controls.
+
+The modern bundle schema version was raised from `2.0.0` to `2.1.0` for the changed export structure.
+
+#### 3. Explicit coverage and omission counts
+
+The raw native result and final bundle now distinguish:
+- total recovered, primary and secondary vtable counts;
+- exported and omitted vtable counts;
+- exported and total eligible symbol counts;
+- omitted symbol count;
+- whether full vtable and symbol export was requested.
+
+The native analysis summary and interactive session status also report total vtables separately from primary-vtable count. This prevents a primary-only count from being mistaken for the full recovered vtable catalogue.
+
+#### 4. Bounded JSON page parsing on Android
+
+`MiniJson.parseArray` was added for page files whose root value is a JSON array. A Kotlin helper validates the page filename, reads one page at a time, streams each record into the final JSON array, then removes the consumed page. This avoids parsing every exported symbol and vtable into one large in-memory object graph at once.
+
+Rust and Kotlin regression tests were added for writing a JSON page and parsing a root JSON array.
+
+#### 5. Documentation-only commits no longer trigger the APK workflow
+
+In `.github/workflows/build-apk.yml`, `paths-ignore: - "docs/**"` was added to both `push` and `pull_request`.
+
+Expected behavior:
+- A commit changing only files under the repository-root `docs/` directory does not trigger this workflow.
+- A commit changing source/workflow files as well as documentation still triggers it.
+- `workflow_dispatch` remains available for manual runs.
+
+This follows GitHub's documented `paths-ignore` behavior: the workflow is skipped only when all changed paths match an ignored pattern. See [GitHub Actions workflow syntax — path filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpaths-paths-ignore).
+
+### Validation and known limitations
+
+- The source changes and the new Rust/Kotlin tests have been committed to `audit/fix-analysis-confidence`.
+- CI initially caught two invalid field references in the new summary (`MappedElf.symbols`); the actual field is `MappedElf.dynsyms`. Those references were corrected in commit `81bb4a0d1904edece5335424a10015adeb5d0e83`.
+- The newest workflow run observed for that corrected commit was queued when this note was written. Do not mark the build or tests as passing until a completed successful run is inspected.
+- The execution environment used for this review could not clone the repository locally, so the new code was not independently compiled locally.
+- The uploaded test bundle is from the old exporter. A fresh extraction with the new build and `includeAllSymbols` enabled is still required to verify full counts, page stitching, and the final ZIP on the target Android device.
+- This work fixes export truncation and visibility of secondary vtables. It does **not** solve general semantic method naming. The old report's 95.3% generic virtual-slot labels remain evidence that class/function purpose recovery is the next major task. No claim is made that `Player::getHealth()` has been identified.
+
+### Relevant commits from this test cycle
+
+- `2739cc4` — paged native vtable/symbol exports
+- `0008d6b` — primary/secondary vtable counts in analysis report
+- `7f0775d` — root JSON array parsing
+- `0669e2d` — Kotlin paged-array integration
+- `1cfcab5` — ignore docs-only changes for APK workflow
+- `a99ddb3` — Rust JSON page serialization test
+- `ee26aa5` — Kotlin JSON array parsing test
+- `353b351` — remove stale exporter fallback
+- `811a0e8` — clarify all-symbol export and prepare page directory
+- `052859d` — rename exported data from `dynsymSymbols` to `symbols`, bump bundle schema
+- `bc51bc2` — report omitted records
+- `33efe2c` — include omitted counts in bundle
+- `81bb4a0` — correct the native `.dynsym` summary field references
