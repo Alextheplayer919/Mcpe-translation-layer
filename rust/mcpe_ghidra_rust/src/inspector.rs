@@ -377,7 +377,7 @@ pub fn analyze_121111_and_write_json(
         "primaryVtablesCount": rtti_db.primary_vtables_by_class.len(),
         "secondaryVtablesCount": secondary_vtable_count,
         "ehFrameCount": elf.eh_frame_funcs.len(),
-        "dynsymCount": elf.symbols.len(),
+        "dynsymCount": elf.dynsyms.len(),
         "exportedSymbolsCount": exported_symbol_count,
     })
     .to_string();
@@ -418,7 +418,7 @@ pub fn session_status_json() -> String {
         "primaryVtablesCount": sess.rtti_db.primary_vtables_by_class.len(),
         "secondaryVtablesCount": sess.rtti_db.all_vtables.iter().filter(|vt| vt.offset_to_top != 0).count(),
         "ehFrameFunctionsCount": sess.elf.eh_frame_funcs.len(),
-        "dynsymCount": sess.elf.symbols.len(),
+        "dynsymCount": sess.elf.dynsyms.len(),
         "interestingStringsCount": sess.xref_idx.interesting_strings.len(),
     })
     .to_string()
