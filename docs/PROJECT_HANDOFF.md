@@ -372,7 +372,7 @@ This follows GitHub's documented `paths-ignore` behavior: the workflow is skippe
 
 - The source changes and the new Rust/Kotlin tests have been committed to `audit/fix-analysis-confidence`.
 - CI initially caught two invalid field references in the new summary (`MappedElf.symbols`); the actual field is `MappedElf.dynsyms`. Those references were corrected in commit `81bb4a0d1904edece5335424a10015adeb5d0e83`.
-- The newest workflow run observed for that corrected commit was queued when this note was written. Do not mark the build or tests as passing until a completed successful run is inspected.
+- The newest workflow run observed for corrected code commit `81bb4a0d1904edece5335424a10015adeb5d0e83` is run [#40](https://github.com/Alextheplayer919/Mcpe-translation-layer/actions/runs/50884281608), currently `in_progress` at the time of this update. Do not mark the build or tests as passing until a completed successful run is inspected.
 - The execution environment used for this review could not clone the repository locally, so the new code was not independently compiled locally.
 - The uploaded test bundle is from the old exporter. A fresh extraction with the new build and `includeAllSymbols` enabled is still required to verify full counts, page stitching, and the final ZIP on the target Android device.
 - This work fixes export truncation and visibility of secondary vtables. It does **not** solve general semantic method naming. The old report's 95.3% generic virtual-slot labels remain evidence that class/function purpose recovery is the next major task. No claim is made that `Player::getHealth()` has been identified.
@@ -392,3 +392,6 @@ This follows GitHub's documented `paths-ignore` behavior: the workflow is skippe
 - `bc51bc2` — report omitted records
 - `33efe2c` — include omitted counts in bundle
 - `81bb4a0` — correct the native `.dynsym` summary field references
+
+
+GitHub caveat: path-filtered workflows are skipped when all changed paths match `docs/**`, but GitHub notes that checks associated with a skipped workflow can remain pending. If branch protection later requires this exact workflow on a pull request, use a small always-running lightweight check workflow (or adjust required checks) rather than assuming a skipped build is a successful check. See the [GitHub path-filter documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpaths-paths-ignore).
