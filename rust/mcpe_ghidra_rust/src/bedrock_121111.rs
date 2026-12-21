@@ -64,7 +64,12 @@ pub struct Bedrock121111AnalysisReport {
     pub dynsym_count: usize,
     pub eh_frame_functions_count: usize,
     pub recovered_rtti_classes_count: usize,
+    /// All recovered vtable address points, including secondary base-subobject tables.
     pub recovered_vtables_count: usize,
+    /// Primary per-class vtables retained for class-level lookup.
+    pub primary_vtables_count: usize,
+    /// Secondary multiple-inheritance vtables retained in the complete vtable catalogue.
+    pub secondary_vtables_count: usize,
     pub inferred_stream_helpers_count: usize,
     pub detected_version_strings: Vec<String>,
     pub packet_slot_calibration: BTreeMap<String, usize>,
@@ -401,7 +406,13 @@ impl Bedrock121111Analyzer {
             dynsym_count: elf.dynsyms.len(),
             eh_frame_functions_count: elf.eh_frame_funcs.len(),
             recovered_rtti_classes_count: rtti_db.rtti_by_vaddr.len(),
-            recovered_vtables_count: rtti_db.primary_vtables_by_class.len(),
+            recovered_vtables_count: rtti_db.all_vtables.len(),
+            primary_vtables_count: rtti_db.primary_vtables_by_class.len(),
+            secondary_vtables_count: rtti_db
+                .all_vtables
+                .iter()
+                .filter(|vt| vt.offset_to_top != 0)
+                .count(),
             inferred_stream_helpers_count: inferred_stream_helpers.len(),
             detected_version_strings,
             packet_slot_calibration: calibration,
