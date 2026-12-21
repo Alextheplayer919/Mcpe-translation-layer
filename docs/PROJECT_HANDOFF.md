@@ -120,3 +120,30 @@ Class association should combine constructor writes, vtable references, object-p
 ## Important limitation
 
 A repository source review cannot establish that a heuristic works on a real Bedrock binary. Any finding not validated against a real supported library must remain marked as unverified.
+
+
+## Implementation progress (2026-12-21)
+
+Working branch: `audit/fix-analysis-confidence`
+
+Changes made after the initial audit:
+- Registry identifiers with no strong domain evidence are now skipped instead of being silently assigned to the block registry.
+- Registry vote-based classification now requires at least two votes and a unique winning category; tied results remain unknown.
+- The item-name fallback now returns an optional category and recognises a few more specific item terms.
+- Fixed the biome suffix typo from `"_ wastes"` to `"_wastes"`.
+- Stream-helper fingerprinting no longer labels an otherwise unrecognised function as a byte serializer or generic value based only on estimated function size; it returns `Unknown`.
+- Added regression tests for unknown registry identifiers and specific item-name fallback.
+- Added `RttiVtableDatabase::all_vtables` and now preserve secondary vtables as well as primary vtables. The existing primary-vtable map remains available for compatibility.
+
+Validation status:
+- Source changes have been written to the working branch.
+- The GitHub Actions workflow includes Rust unit tests, host build, Android cross-compilation, Kotlin tests and APK assembly.
+- A workflow run was observed for commit `fa50f5f9fce1075967ab3906af8dc89f7c61479b`, but it was still in progress when last checked. That run predates the later secondary-vtable and regression-test commits, so it does **not** validate the current branch head.
+- The current branch head at this note's update must be checked before claiming the branch passes CI.
+- No real Bedrock library has yet been used to validate the new behaviour.
+
+Next:
+1. Get CI to run against the current branch head and fix any compile/test failures.
+2. Add a synthetic multiple-inheritance fixture that asserts secondary vtables survive recovery.
+3. Review all consumers of `RttiVtableDatabase` and expose secondary tables in the inspector/export format where useful.
+4. Add a structured evidence/confidence model to exported semantic findings.
