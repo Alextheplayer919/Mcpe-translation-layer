@@ -695,11 +695,10 @@ fn fingerprint_aarch64_stream_helper(
         }
     }
 
-    if sz <= 32 {
-        "Byte"
-    } else {
-        "StreamValue"
-    }
+    // Function size is not semantic evidence: a tiny helper is not necessarily
+    // a byte serializer, and a larger helper is not necessarily a generic value.
+    // Keep the result explicitly unknown until instruction/data-flow evidence exists.
+    "Unknown"
 }
 
 fn extract_cereal_schemas(
