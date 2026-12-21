@@ -74,9 +74,9 @@ struct SymbolExportEntry<'a> {
 }
 
 const VTABLE_EXPORT_PAGE_SIZE: usize = 256;
-const DYNSYM_EXPORT_PAGE_SIZE: usize = 2048;
+const SYMBOL_EXPORT_PAGE_SIZE: usize = 2048;
 const DEFAULT_VTABLE_EXPORT_CAP: usize = 1500;
-const DEFAULT_DYNSYM_EXPORT_CAP: usize = 15000;
+const DEFAULT_SYMBOL_EXPORT_CAP: usize = 15000;
 
 fn export_page_path(output_json_path: &Path, kind: &str, page_index: usize) -> (PathBuf, String) {
     let parent = output_json_path
@@ -116,8 +116,10 @@ fn remove_stale_export_pages(output_json_path: &Path) -> Result<(), String> {
         .and_then(|s| s.to_str())
         .unwrap_or("bedrock_export");
     let vtable_prefix = format!("{stem}.vtables.");
-    let dynsym_prefix = format!("{stem}.dynsyms.");
+    let dynsym_prefix = format!("{stem}.symbols.");
 
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Failed to create export directory '{}': {e}", parent.display()))?;
     let entries = std::fs::read_dir(parent)
         .map_err(|e| format!("Failed to inspect export directory '{}': {e}", parent.display()))?;
     for entry in entries {
@@ -177,7 +179,7 @@ pub fn analyze_121111_and_write_json(
     apk_version_hint: Option<&str>,
     decompile_packets: bool,
     extract_registries: bool,
-    include_all_vtables: bool,
+    include_all_symbols: bool,
     output_json_path: &Path,
 ) -> Result<String, String> {
     let elf = MappedElf::open(so_path)?;
@@ -198,7 +200,7 @@ pub fn analyze_121111_and_write_json(
     // JSON string/AST containing tens of thousands of RTTI tables and symbols.
     remove_stale_export_pages(output_json_path)?;
 
-    let mut selected_vtables: Vec<&RecoveredVtable> = if include_all_vtables {
+    let mut selected_vtables: Vec<&RecoveredVtable> = if include_all_symbols {
         rtti_db.all_vtables.iter().collect()
     } else {
         let mut selected: Vec<&RecoveredVtable> = rtti_db
@@ -274,29 +276,29 @@ pub fn analyze_121111_and_write_json(
         )?);
     }
 
-    let total_exportable_dynsyms = elf
+    let total_exportable_symbols = elf
         .all_symbols
         .iter()
         .filter(|s| !s.name.is_empty() && s.vaddr != 0)
         .count();
-    let dynsym_limit = if include_all_vtables {
+    let symbol_limit = if include_all_symbols {
         usize::MAX
     } else {
-        DEFAULT_DYNSYM_EXPORT_CAP
+        DEFAULT_SYMBOL_EXPORT_CAP
     };
-    let mut dynsym_page_files = Vec::new();
-    let mut dynsym_page_index = 0usize;
-    let mut exported_dynsym_count = 0usize;
-    let mut dynsym_batch: Vec<SymbolExportEntry<'_>> =
-        Vec::with_capacity(DYNSYM_EXPORT_PAGE_SIZE);
+    let mut symbol_page_files = Vec::new();
+    let mut symbol_page_index = 0usize;
+    let mut exported_symbol_count = 0usize;
+    let mut symbol_batch: Vec<SymbolExportEntry<'_>> =
+        Vec::with_capacity(SYMBOL_EXPORT_PAGE_SIZE);
 
     for symbol in elf
         .all_symbols
         .iter()
         .filter(|s| !s.name.is_empty() && s.vaddr != 0)
-        .take(dynsym_limit)
+        .take(symbol_limit)
     {
-        dynsym_batch.push(SymbolExportEntry {
+        symbol_batch.push(SymbolExportEntry {
             mangled: &symbol.name,
             demangled: &symbol.demangled,
             vaddr_hex: format_hex(symbol.vaddr, elf.is_64bit),
@@ -306,25 +308,25 @@ pub fn analyze_121111_and_write_json(
             size: symbol.size,
             is_thumb: symbol.is_thumb,
         });
-        exported_dynsym_count += 1;
+        exported_symbol_count += 1;
 
-        if dynsym_batch.len() == DYNSYM_EXPORT_PAGE_SIZE {
-            dynsym_page_files.push(write_export_page(
+        if symbol_batch.len() == SYMBOL_EXPORT_PAGE_SIZE {
+            symbol_page_files.push(write_export_page(
                 output_json_path,
-                "dynsyms",
-                dynsym_page_index,
-                &dynsym_batch,
+                "symbols",
+                symbol_page_index,
+                &symbol_batch,
             )?);
-            dynsym_batch.clear();
-            dynsym_page_index += 1;
+            symbol_batch.clear();
+            symbol_page_index += 1;
         }
     }
-    if !dynsym_batch.is_empty() {
-        dynsym_page_files.push(write_export_page(
+    if !symbol_batch.is_empty() {
+        symbol_page_files.push(write_export_page(
             output_json_path,
-            "dynsyms",
-            dynsym_page_index,
-            &dynsym_batch,
+            "symbols",
+            symbol_page_index,
+            &symbol_batch,
         )?);
     }
 
@@ -340,17 +342,18 @@ pub fn analyze_121111_and_write_json(
         "ghidraLanguageId": elf.ghidra_language_id(),
         "report": report,
         "exportPages": {
-            "allVtablesIncluded": include_all_vtables,
+            "allVtablesIncluded": include_all_symbols,
+            "allSymbolsIncluded": include_all_symbols,
             "totalRecoveredVtables": rtti_db.all_vtables.len(),
             "primaryVtablesCount": rtti_db.primary_vtables_by_class.len(),
             "secondaryVtablesCount": secondary_vtable_count,
             "exportedVtablesCount": selected_vtables.len(),
-            "exportedDynsymSymbolsCount": exported_dynsym_count,
-            "totalExportableSymbolsCount": total_exportable_dynsyms,
+            "exportedSymbolsCount": exported_symbol_count,
+            "totalExportableSymbolsCount": total_exportable_symbols,
             "vtablePageSize": VTABLE_EXPORT_PAGE_SIZE,
-            "dynsymPageSize": DYNSYM_EXPORT_PAGE_SIZE,
+            "symbolPageSize": SYMBOL_EXPORT_PAGE_SIZE,
             "vtablePages": vtable_page_files,
-            "dynsymPages": dynsym_page_files
+            "symbolPages": symbol_page_files
         }
     });
 
@@ -372,8 +375,8 @@ pub fn analyze_121111_and_write_json(
         "primaryVtablesCount": rtti_db.primary_vtables_by_class.len(),
         "secondaryVtablesCount": secondary_vtable_count,
         "ehFrameCount": elf.eh_frame_funcs.len(),
-        "dynsymCount": elf.dynsyms.len(),
-        "exportedDynsymSymbolsCount": exported_dynsym_count,
+        "dynsymCount": elf.symbols.len(),
+        "exportedSymbolsCount": exported_symbol_count,
     })
     .to_string();
 
@@ -409,9 +412,11 @@ pub fn session_status_json() -> String {
         "is64Bit": sess.elf.is_64bit,
         "ghidraLanguageId": sess.elf.ghidra_language_id(),
         "rttiClassesCount": sess.rtti_db.rtti_by_vaddr.len(),
-        "vtablesCount": sess.rtti_db.primary_vtables_by_class.len(),
+        "vtablesCount": sess.rtti_db.all_vtables.len(),
+        "primaryVtablesCount": sess.rtti_db.primary_vtables_by_class.len(),
+        "secondaryVtablesCount": sess.rtti_db.all_vtables.iter().filter(|vt| vt.offset_to_top != 0).count(),
         "ehFrameFunctionsCount": sess.elf.eh_frame_funcs.len(),
-        "dynsymCount": sess.elf.dynsyms.len(),
+        "dynsymCount": sess.elf.symbols.len(),
         "interestingStringsCount": sess.xref_idx.interesting_strings.len(),
     })
     .to_string()
