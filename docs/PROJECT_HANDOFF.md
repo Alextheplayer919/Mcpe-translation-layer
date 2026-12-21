@@ -499,3 +499,31 @@ No claim is made that this change identifies `Player::getHealth()`. It creates m
 5. Add manually verified ground-truth functions and fields from the exact 1.21.111.1 library; measure precision and false positives before claiming an improvement factor.
 6. Evaluate external tools as offline validation aids only. Do not make DDisasm, Binary Ninja or RetDec runtime dependencies for the Android app without a separate portability, licensing and memory assessment.
 
+
+
+## RTTI-aware receiver access classification — second P-code pass (2026-12-21)
+
+### Motivation from the 1.21.111.1 bundle review
+
+The latest user-provided 2.1.0 bundle was reviewed in the conversation. The packet-method sample reported 269 single-field-read candidates out of 355 analysed methods, and all 269 reported receiver offset `0`; that pattern is a warning that primary-vtable-pointer reads are being counted as ordinary object fields. The bundle itself is not currently attached to this conversation's file context, so those figures are carried forward from the prior review rather than independently re-parsed in this implementation turn.
+
+### Code change
+
+Commit: `8945c0625135dbeb86e8519ffed6632433a8e8c6`
+
+File: `rust/mcpe_ghidra_rust/src/ghidra_engine.rs`
+
+- Added `access_kind` and `layout_evidence` to each receiver-relative access record. Raw access counts, widths and instruction sites remain available.
+- Derives plausible vptr offsets from the recovered RTTI/vtable records for the function's candidate owner class(es).
+- A primary-vtable-supported offset-zero access is labelled `vptr_candidate`, not a field.
+- Secondary-vtable offsets are labelled `possible_secondary_vptr_candidate`, because the function's incoming `this` may already have been adjusted to a base subobject.
+- Shared implementations only use offsets supported by every candidate owner class. The code does not select one owner's layout arbitrarily.
+- Offset zero without matching RTTI/vtable layout is kept as `ambiguous_vptr_or_field`; it is not promoted to a field.
+- Method-shape inference now uses only records with `access_kind = field_candidate`. Vptr and ambiguous accesses remain visible in JSON but cannot create fake getter/setter candidates.
+- Added synthetic regression tests for primary vptr exclusion, unknown offset-zero ambiguity, secondary-vptr handling, and conservative shared-owner layout intersection. Existing field-read/write and branch-barrier tests remain.
+
+### Interpretation and remaining limitations
+
+This change addresses the specific failure mode exposed by the bundle, but it does not prove that every remaining non-zero access is a source-level member field. It also does not identify a field as health, position, velocity, inventory, or any other semantic concept. Secondary-vptr classification is deliberately provisional. The P-code pass still decodes a bounded estimated function range linearly, assumes AArch64 `x0` is the receiver when class/member context exists, and does not perform path-sensitive CFG/SSA analysis.
+
+The next stage is to aggregate the surviving field candidates across independently associated methods and constructors, while retaining per-method provenance and coverage counts. Any class-level field catalogue must state which methods were actually analysed; packet-only methods must not be presented as a complete `Player` or `Actor` layout. A genuine Player/Mob/Actor analysis and a fresh 1.21.111.1 bundle are still required before measuring precision or claiming improvement.
