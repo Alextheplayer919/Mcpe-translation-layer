@@ -12,6 +12,13 @@ object MiniJson {
         return (v as? Map<String, Any?>) ?: emptyMap()
     }
 
+    fun parseArray(json: String): List<Any?> {
+        val v = Parser(json).parseRoot()
+        @Suppress("UNCHECKED_CAST")
+        return (v as? List<Any?>)
+            ?: throw IllegalArgumentException("Expected a JSON array at the root")
+    }
+
     @Suppress("UNCHECKED_CAST")
     fun Map<String, Any?>.obj(key: String): Map<String, Any?>? = this[key] as? Map<String, Any?>
 
