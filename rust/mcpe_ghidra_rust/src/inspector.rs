@@ -777,3 +777,34 @@ fn is_relevant_export_class(cls: &str) -> bool {
         || cls.contains("Tag")
         || cls.contains("Network")
 }
+
+
+#[cfg(test)]
+mod export_page_tests {
+    use super::write_export_page;
+    use serde_json::json;
+
+    #[test]
+    fn export_page_writer_emits_a_valid_json_array() {
+        let dir = std::env::temp_dir().join(format!(
+            "mcpe-export-page-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test directory");
+        let output = dir.join("analysis.json");
+        let records = vec![json!({"id": 1}), json!({"id": 2})];
+
+        let page_name = write_export_page(&output, "vtables", 0, &records)
+            .expect("write JSON export page");
+        let page_path = dir.join(page_name);
+        let text = std::fs::read_to_string(&page_path).expect("read JSON export page");
+        let parsed: Vec<serde_json::Value> =
+            serde_json::from_str(&text).expect("page must be a JSON array");
+
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0]["id"], 1);
+        assert_eq!(parsed[1]["id"], 2);
+
+        std::fs::remove_dir_all(&dir).expect("clean temp test directory");
+    }
+}
