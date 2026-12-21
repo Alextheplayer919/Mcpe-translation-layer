@@ -152,7 +152,9 @@ object Bedrock121111BundleExporter {
             jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
             jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
             jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
+            jw.name("omittedVtablesCount").value(exportPages.int("omittedVtablesCount") ?: 0)
             jw.name("exportedSymbolsCount").value(exportPages.int("exportedSymbolsCount") ?: 0)
+            jw.name("omittedSymbolsCount").value(exportPages.int("omittedSymbolsCount") ?: 0)
             jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
             jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
             jw.name("allSymbolsIncluded").value(exportPages.bool("allSymbolsIncluded"))
@@ -332,7 +334,7 @@ object Bedrock121111BundleExporter {
         writeSplitFile(
             "06_vtables_and_symbols.json",
             "vtables_and_symbols",
-            "Recovered stripped Itanium C++ RTTI (_ZTS/_ZTI) class hierarchies, .data.rel.ro vtables & .dynsym symbols"
+            "Recovered stripped Itanium C++ RTTI (_ZTS/_ZTI) class hierarchies, primary/secondary .data.rel.ro vtables & ELF symbols"
         ) { jw ->
             jw.beginObject()
             jw.name("schemaVersion").value(MODERN_SCHEMA_VERSION)
@@ -341,7 +343,9 @@ object Bedrock121111BundleExporter {
             jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
             jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
             jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
+            jw.name("omittedVtablesCount").value(exportPages.int("omittedVtablesCount") ?: 0)
             jw.name("exportedSymbolsCount").value(exportPages.int("exportedSymbolsCount") ?: 0)
+            jw.name("omittedSymbolsCount").value(exportPages.int("omittedSymbolsCount") ?: 0)
             jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
             jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
             jw.name("allSymbolsIncluded").value(exportPages.bool("allSymbolsIncluded"))
