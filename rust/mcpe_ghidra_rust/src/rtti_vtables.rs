@@ -441,18 +441,7 @@ impl RttiVtableDatabase {
         let mut ordered_vtables: Vec<&RecoveredVtable> = primary_vtables_by_class.values().collect();
         ordered_vtables.sort_by_key(|vt| (vt.ancestry_chain.len(), vt.class_name.len()));
 
-        let mut method_owner_candidates: HashMap<u64, Vec<(String, usize)>> = HashMap::new();
-        for vt in ordered_vtables {
-            for slot in &vt.slots {
-                if !slot.is_pure_virtual && slot.target_vaddr != 0 {
-                    let owners = method_owner_candidates.entry(slot.target_vaddr).or_default();
-                    let association = (vt.class_name.clone(), slot.slot_index);
-                    if !owners.contains(&association) {
-                        owners.push(association);
-                    }
-                }
-            }
-        }
+        let method_owner_candidates = collect_method_owner_candidates(ordered_vtables);
         let method_owner_hints = method_owner_candidates
             .iter()
             .filter_map(|(&addr, owners)| {
@@ -562,4 +551,73 @@ fn is_plausible_itanium_zts(s: &str) -> bool {
         }
     }
     true
+}
+
+
+/// Preserve every vtable class/slot association for a concrete implementation address.
+/// Shared base-class implementations intentionally keep multiple owners.
+fn collect_method_owner_candidates<'a>(
+    vtables: impl IntoIterator<Item = &'a RecoveredVtable>,
+) -> HashMap<u64, Vec<(String, usize)>> {
+    let mut candidates: HashMap<u64, Vec<(String, usize)>> = HashMap::new();
+    for vt in vtables {
+        for slot in &vt.slots {
+            if slot.is_pure_virtual || slot.target_vaddr == 0 {
+                continue;
+            }
+            let owners = candidates.entry(slot.target_vaddr).or_default();
+            let association = (vt.class_name.clone(), slot.slot_index);
+            if !owners.contains(&association) {
+                owners.push(association);
+            }
+        }
+    }
+    candidates
+}
+
+#[cfg(test)]
+mod method_owner_candidate_tests {
+    use super::{collect_method_owner_candidates, RecoveredVtable, RecoveredVtableSlot};
+
+    fn vtable(class_name: &str, target: u64, slot_index: usize) -> RecoveredVtable {
+        RecoveredVtable {
+            class_name: class_name.to_string(),
+            raw_zts: String::new(),
+            vtable_header_vaddr: 0,
+            address_point_vaddr: 0,
+            rtti_vaddr: 0,
+            offset_to_top: 0,
+            base_classes: Vec::new(),
+            ancestry_chain: vec![class_name.to_string()],
+            slots: vec![RecoveredVtableSlot {
+                slot_index,
+                slot_vaddr: 0,
+                target_vaddr: target,
+                is_thumb: false,
+                is_pure_virtual: false,
+                symbol_name: None,
+                demangled_name: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn shared_implementation_keeps_all_class_associations() {
+        let base = vtable("Base", 0x1234, 3);
+        let derived = vtable("Derived", 0x1234, 3);
+        let candidates = collect_method_owner_candidates([&base, &derived]);
+        let owners = candidates.get(&0x1234).expect("candidate owners");
+        assert_eq!(owners.len(), 2);
+        assert!(owners.contains(&("Base".to_string(), 3)));
+        assert!(owners.contains(&("Derived".to_string(), 3)));
+    }
+
+    #[test]
+    fn pure_virtual_and_null_targets_are_not_function_candidates() {
+        let mut pure = vtable("Abstract", 0x2222, 0);
+        pure.slots[0].is_pure_virtual = true;
+        let null = vtable("Null", 0, 1);
+        let candidates = collect_method_owner_candidates([&pure, &null]);
+        assert!(candidates.is_empty());
+    }
 }
