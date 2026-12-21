@@ -77,8 +77,9 @@ object Bedrock121111BundleExporter {
         rawRustJsonFile.delete()
 
         val report = rustRoot.obj("report") ?: emptyMap()
-        val vtables = rustRoot.objArr("vtables")
-        val dynsyms = rustRoot.objArr("dynsyms")
+        val exportPages = rustRoot.obj("exportPages") ?: emptyMap()
+        val vtablePageFiles = exportPages.strArr("vtablePages")
+        val dynsymPageFiles = exportPages.strArr("dynsymPages")
         val ghidraLang = rustRoot.str("ghidraLanguageId") ?: "AARCH64:LE:64:v8A:default"
         val engineLabel = rustRoot.str("engine") ?: "mcpe_ghidra_rust + ghidra-decompiler 12.2"
 
@@ -148,6 +149,12 @@ object Bedrock121111BundleExporter {
             jw.name("ehFrameFunctionsCount").value(report.int("eh_frame_functions_count") ?: 0)
             jw.name("recoveredRttiClassesCount").value(report.int("recovered_rtti_classes_count") ?: 0)
             jw.name("recoveredVtablesCount").value(report.int("recovered_vtables_count") ?: 0)
+            jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
+            jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
+            jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
+            jw.name("exportedDynsymSymbolsCount").value(exportPages.int("exportedDynsymSymbolsCount") ?: 0)
+            jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
+            jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
             jw.name("inferredStreamHelpersCount").value(report.int("inferred_stream_helpers_count") ?: 0)
             jw.name("neededSharedLibraries").beginArray()
             elf.headerSummary.neededSharedLibraries.forEach { jw.value(it) }
@@ -329,12 +336,18 @@ object Bedrock121111BundleExporter {
             jw.beginObject()
             jw.name("schemaVersion").value(MODERN_SCHEMA_VERSION)
             jw.name("totalRecoveredRttiClasses").value(report.int("recovered_rtti_classes_count") ?: vtables.size)
-            jw.name("totalRecoveredVtables").value(report.int("recovered_vtables_count") ?: vtables.size)
+            jw.name("totalRecoveredVtables").value(exportPages.int("totalRecoveredVtables") ?: report.int("recovered_vtables_count") ?: 0)
+            jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
+            jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
+            jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
+            jw.name("exportedDynsymSymbolsCount").value(exportPages.int("exportedDynsymSymbolsCount") ?: 0)
+            jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
+            jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
             jw.name("ehFrameFunctionCount").value(report.int("eh_frame_functions_count") ?: 0)
             jw.name("vtables")
-            writeMiniJsonValue(jw, vtables)
+            writePagedMiniJsonArray(jw, workDir, vtablePageFiles)
             jw.name("dynsymSymbols")
-            writeMiniJsonValue(jw, dynsyms)
+            writePagedMiniJsonArray(jw, workDir, dynsymPageFiles)
             jw.endObject()
         }
 
@@ -399,8 +412,8 @@ object Bedrock121111BundleExporter {
             apkVersionName = apkMeta.versionName ?: report.str("detected_version_hint"),
             abi = elf.headerSummary.abiName,
             soSizeBytes = apkMeta.extractedSoSizeBytes,
-            totalSymbols = report.int("recovered_rtti_classes_count") ?: elf.symbols.size,
-            totalVtables = report.int("recovered_vtables_count") ?: vtables.size,
+            totalSymbols = report.int("dynsym_count") ?: elf.symbols.size,
+            totalVtables = exportPages.int("totalRecoveredVtables") ?: report.int("recovered_vtables_count") ?: 0,
             packetsFound = packetsList.size,
             packetsWithResolvedIds = resolvedIdPackets,
             packetsWithWireLayouts = wireLayoutPackets,
@@ -448,6 +461,35 @@ object Bedrock121111BundleExporter {
             }
             else -> jw.anyValue(node)
         }
+    }
+
+    /**
+     * Appends all records from the native export's bounded sidecar pages into one final
+     * JSON array. Only one page is parsed at a time to keep peak memory bounded on Android.
+     */
+    private fun writePagedMiniJsonArray(
+        jw: JsonStreamWriter,
+        workDir: File,
+        pageNames: List<String>
+    ) {
+        jw.beginArray()
+        for (pageName in pageNames) {
+            require(File(pageName).name == pageName) {
+                "Invalid native export page name: $pageName"
+            }
+            val pageFile = File(workDir, pageName)
+            check(pageFile.isFile) {
+                "Native export page is missing: ${pageFile.absolutePath}"
+            }
+            val records = MiniJson.parseArray(pageFile.readText(Charsets.UTF_8))
+            for (record in records) {
+                writeMiniJsonValue(jw, record)
+            }
+            check(pageFile.delete()) {
+                "Could not remove consumed native export page: ${pageFile.absolutePath}"
+            }
+        }
+        jw.endArray()
     }
 
     private fun currentIsoUtc(): String {
