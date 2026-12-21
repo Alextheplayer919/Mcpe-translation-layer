@@ -1111,7 +1111,6 @@ fn decompile_focus_entity_methods(
     let mut attempted = existing_addresses.clone();
     let mut analysed_addresses = existing_addresses;
     let mut decompiled = Vec::<GhidraDecompiledFunction>::new();
-    let mut new_decompile_counts = HashMap::<String, usize>::new();
 
     for (class_name, candidates) in &candidates_by_class {
         if decompiled.len() >= TOTAL_CAP {
@@ -1145,7 +1144,6 @@ fn decompile_focus_entity_methods(
                 new_count += 1;
             }
         }
-        new_decompile_counts.insert(class_name.clone(), new_count);
     }
 
     let mut coverage = Vec::new();
@@ -1163,7 +1161,6 @@ fn decompile_focus_entity_methods(
             truncated_by_cap: analysed_method_count < candidate_count,
             selection_policy: "unique concrete virtual methods in slot order after the first two destructor slots; bounded on-device sample".to_string(),
         });
-        let _ = new_decompile_counts.get(&class_name);
     }
 
     (decompiled, coverage)
@@ -1741,4 +1738,92 @@ mod confidence_regression_tests {
         assert_eq!(guess_fallback_domain("diamond_sword"), Some(2));
         assert_eq!(guess_fallback_domain("iron_pickaxe"), Some(2));
     }
+    fn synthetic_decompiled_function(
+        address: u64,
+        class_name: &str,
+        display_name: &str,
+        field_accesses: Vec<crate::ghidra_engine::ThisFieldAccess>,
+    ) -> GhidraDecompiledFunction {
+        GhidraDecompiledFunction {
+            role: "test".to_string(),
+            mangled_symbol: format!("sub_{address:x}"),
+            demangled_symbol: display_name.to_string(),
+            class_associations: vec![class_name.to_string()],
+            virtual_address: address,
+            virtual_address_hex: format!("0x{address:x}"),
+            file_offset_hex: None,
+            size_bytes: 8,
+            instruction_mode: "AArch64".to_string(),
+            accessed_this_offsets: field_accesses.iter().map(|field| field.offset_hex.clone()).collect(),
+            field_accesses,
+            method_shape: None,
+            pcode_instructions_analyzed: 2,
+            pcode_analysis_scope: "test".to_string(),
+            int_constants: Vec::new(),
+            float_constants: Vec::new(),
+            wire_operations: Vec::new(),
+            called_functions: Vec::new(),
+            referenced_strings: Vec::new(),
+            pcode_op_count: 2,
+            pcode_preview: Vec::new(),
+            pseudocode: Vec::new(),
+            disassembly: Vec::new(),
+        }
+    }
+
+    fn synthetic_field_access(offset: u64, reads: usize, writes: usize, kind: &str) -> crate::ghidra_engine::ThisFieldAccess {
+        crate::ghidra_engine::ThisFieldAccess {
+            offset,
+            offset_hex: format!("0x{offset:x}"),
+            access_kind: kind.to_string(),
+            layout_evidence: Vec::new(),
+            read_count: reads,
+            write_count: writes,
+            read_widths: if reads > 0 { vec![4] } else { Vec::new() },
+            write_widths: if writes > 0 { vec![4] } else { Vec::new() },
+            read_sites_hex: Vec::new(),
+            write_sites_hex: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn class_field_aggregate_counts_distinct_methods_and_excludes_vptrs() {
+        let functions = vec![
+            synthetic_decompiled_function(
+                0x1000, "Player", "Player::method_a",
+                vec![synthetic_field_access(0x28, 1, 0, "field_candidate"),
+                     synthetic_field_access(0, 1, 0, "vptr_candidate")],
+            ),
+            synthetic_decompiled_function(
+                0x2000, "Player", "Player::method_b",
+                vec![synthetic_field_access(0x28, 2, 1, "field_candidate")],
+            ),
+            // This duplicate address models the same function appearing in two report sections.
+            synthetic_decompiled_function(
+                0x2000, "Player", "Player::method_b",
+                vec![synthetic_field_access(0x28, 2, 1, "field_candidate")],
+            ),
+            synthetic_decompiled_function(
+                0x3000, "Player", "Player::method_c",
+                vec![synthetic_field_access(0, 1, 0, "ambiguous_vptr_or_field")],
+            ),
+        ];
+
+        let aggregate = aggregate_class_field_candidates(
+            &[], &[], &[], &[], &[], &functions
+        );
+        assert_eq!(aggregate.len(), 1);
+        assert_eq!(aggregate[0].class_name, "Player");
+        assert_eq!(aggregate[0].offset, 0x28);
+        assert_eq!(aggregate[0].read_count, 3);
+        assert_eq!(aggregate[0].write_count, 1);
+        assert_eq!(aggregate[0].observed_methods_count, 2);
+        assert_eq!(aggregate[0].analysed_methods_count, 3);
+        assert_eq!(aggregate[0].status, "candidate");
+        assert_eq!(
+            aggregate[0].analysis_scope,
+            "decompiled_methods_only_not_complete_class_layout"
+        );
+    }
+
 }
