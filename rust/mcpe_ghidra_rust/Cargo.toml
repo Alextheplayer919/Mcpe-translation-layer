@@ -1,0 +1,26 @@
+[package]
+name = "mcpe_ghidra_rust"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.95"
+license = "Apache-2.0"
+description = "On-device Ghidra 12.2 SLEIGH/P-code decompiler + stripped ARM64 Bedrock 1.21.111 & 0.15.10 reverse-engineering engine"
+
+[lib]
+name = "mcpe_ghidra_rust"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ghidra-decompiler = { git = "https://github.com/Christianzz4603/Reverse-plus-plus.git", rev = "d4feea56f7c7d6202d51b481f1bf7b5b35881363", default-features = false, features = ["mobile"] }
+cpp_demangle = "0.5"
+jni = "0.21"
+memmap2 = "0.9"
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
