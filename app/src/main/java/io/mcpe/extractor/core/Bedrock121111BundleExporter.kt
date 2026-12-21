@@ -335,7 +335,7 @@ object Bedrock121111BundleExporter {
         ) { jw ->
             jw.beginObject()
             jw.name("schemaVersion").value(MODERN_SCHEMA_VERSION)
-            jw.name("totalRecoveredRttiClasses").value(report.int("recovered_rtti_classes_count") ?: vtables.size)
+            jw.name("totalRecoveredRttiClasses").value(report.int("recovered_rtti_classes_count") ?: 0)
             jw.name("totalRecoveredVtables").value(exportPages.int("totalRecoveredVtables") ?: report.int("recovered_vtables_count") ?: 0)
             jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
             jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
