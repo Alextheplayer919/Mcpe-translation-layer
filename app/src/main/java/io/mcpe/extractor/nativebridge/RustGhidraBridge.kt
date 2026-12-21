@@ -100,7 +100,7 @@ object RustGhidraBridge {
         apkVersionHint: String,
         decompilePackets: Boolean,
         extractRegistries: Boolean,
-        includeAllVtables: Boolean,
+        includeAllSymbols: Boolean,
         outputJsonPath: String
     ): String
 
@@ -202,7 +202,7 @@ object RustGhidraBridge {
         apkVersionHint: String?,
         decompilePackets: Boolean,
         extractRegistries: Boolean,
-        includeAllVtables: Boolean,
+        includeAllSymbols: Boolean,
         outputJsonFile: File
     ): Map<String, Any?> {
         check(isAvailable) { "Native libmcpe_ghidra_rust.so is not loaded: $loadError" }
@@ -212,7 +212,7 @@ object RustGhidraBridge {
                 apkVersionHint ?: "",
                 decompilePackets,
                 extractRegistries,
-                includeAllVtables,
+                includeAllSymbols,
                 outputJsonFile.absolutePath
             )
         )
