@@ -395,3 +395,62 @@ This follows GitHub's documented `paths-ignore` behavior: the workflow is skippe
 
 
 GitHub caveat: path-filtered workflows are skipped when all changed paths match `docs/**`, but GitHub notes that checks associated with a skipped workflow can remain pending. If branch protection later requires this exact workflow on a pull request, use a small always-running lightweight check workflow (or adjust required checks) rather than assuming a skipped build is a successful check. See the [GitHub path-filter documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpaths-paths-ignore).
+
+
+
+## Semantic function candidate recovery — first implementation (2026-12-21)
+
+### Problem addressed
+
+The 1.21.111.1 test bundle showed that most recovered virtual slots still had generic `vslot_N` labels. The previous owner map also kept only the first class/slot association for each implementation address. That can mislabel shared base-class implementations as though they belonged uniquely to whichever class happened to be scanned first.
+
+### Changes made
+
+Files:
+- `rust/mcpe_ghidra_rust/src/rtti_vtables.rs`
+- `rust/mcpe_ghidra_rust/src/ghidra_engine.rs`
+- `rust/mcpe_ghidra_rust/src/inspector.rs`
+
+1. **Preserve all method-owner associations.** Added `method_owner_candidates`, mapping an implementation address to every distinct (class, vtable-slot) association found in primary class vtables. The legacy `method_owner_hints` map is now populated only for addresses with exactly one association.
+2. **Stop inventing a unique owner for shared implementations.** `resolve_callee_display_name` now returns a neutral `shared_vtable_impl_<address>` label when one implementation is referenced by multiple class/slot associations, rather than silently selecting the first class.
+3. **Export structured virtual-function candidate records in each vtable slot.** Slot entries now include:
+   - `name`: the ELF demangled name when present, otherwise a clearly provisional `Class::vslot_N` label;
+   - `class`, `address_hex`, and `file_offset_hex`;
+   - `return_type: null` until the decompiler/type analysis proves it;
+   - `confidence` and `status` to distinguish symbol-backed names from unverified slot candidates;
+   - `evidence` such as RTTI class association and vtable slot membership;
+   - `other_vtable_associations` to expose shared implementations.
+
+Example shape for a stripped slot (illustrative structure, not a claim that this exact method exists):
+
+```json
+{
+  "name": "Player::vslot_7",
+  "class": "Player",
+  "address_hex": "0x12345678",
+  "file_offset_hex": "0x12345678",
+  "return_type": null,
+  "confidence": "unverified",
+  "status": "candidate",
+  "evidence": [
+    "RTTI class association",
+    "vtable slot membership"
+  ],
+  "other_vtable_associations": 0
+}
+```
+
+4. **Regression tests.** Added tests proving that a shared implementation retains both class associations and that pure-virtual/null targets are excluded from concrete function candidates.
+
+### What this does and does not solve
+
+This is a safer and more useful semantic-candidate foundation, not a complete recovery of source-level method names. It prevents false unique class ownership and makes the evidence visible to downstream tooling. It does not yet infer names such as `Player::getHealth()` from stripped machine code, and it deliberately does not guess return types.
+
+The next actual semantic-recovery stage must analyze function bodies and relationships: identify read-only versus write field accesses, infer return/argument types from data flow and P-code, associate field offsets with domain concepts using corroborating call sites/strings/writers/readers, then rank name candidates. Candidate names must remain provisional until independent evidence agrees. The current ARM64 scanner is heuristic, so its `this_offsets` alone are not sufficient to label a field as health, position, or another game concept.
+
+### Validation state
+
+- Regression tests were committed in `6ab916ba34545ae21a717d76a821d5c9152c4da4`.
+- Candidate export and multi-owner handling are committed on `audit/fix-analysis-confidence`.
+- The semantic-change CI runs were still in progress when this section was written. Do not mark this feature as build-verified until the newest run completes successfully.
+- The previous export-only commit's CI run #40 completed successfully; that does not validate these newer semantic changes.
