@@ -147,3 +147,82 @@ Next:
 2. Add a synthetic multiple-inheritance fixture that asserts secondary vtables survive recovery.
 3. Review all consumers of `RttiVtableDatabase` and expose secondary tables in the inspector/export format where useful.
 4. Add a structured evidence/confidence model to exported semantic findings.
+
+
+## Explanation of the first changes (user-facing record)
+
+The first changes are deliberately conservative: the analyser should prefer an unknown result over a plausible but unsupported label.
+
+### 1. Registry classification
+Before: an identifier with no recognised evidence could fall through to the block category. Vote-based classification could also accept a tied winner.
+
+Now:
+- Unknown identifiers are skipped rather than defaulted to blocks.
+- Vote-based classification requires at least two votes and a unique winning category.
+- The item-name fallback is optional and only recognises a small set of relatively specific item-name signals.
+- Regression tests cover unknown identifiers and known item-name examples.
+
+Why: false classifications contaminate the recovered registry catalogue and make later semantic analysis less trustworthy.
+
+### 2. Stream helper identification
+Before: a small estimated function size could cause a helper to be labelled `Byte`, while a larger one could be labelled `StreamValue`.
+
+Now: when instruction/data-flow evidence does not establish the helper type, the fallback is `Unknown`.
+
+Why: code size is not evidence of serialization semantics. The analyser must not turn a size heuristic into a semantic function name.
+
+### 3. Vtable preservation
+Before: RTTI scanning could encounter secondary vtable address points, but the main per-class collection retained only primary vtables (`offset_to_top == 0`).
+
+Now:
+- `RttiVtableDatabase` has an `all_vtables: Vec<RecoveredVtable>` collection.
+- Recovered secondary vtables are retained, including their address points, offset-to-top values, inheritance context and slots.
+- The existing `primary_vtables_by_class` collection remains for compatibility and simple primary-table lookups.
+- The fallback path for symbol-backed vtables also adds its recovered table to `all_vtables`.
+
+Why: multiple inheritance can introduce secondary base-subobject vtables, distinct overrides and this-adjusting thunks. Dropping those tables loses information needed for accurate class and method analysis.
+
+Important follow-up: inspect all consumers and JSON/UI export paths to decide where secondary tables should be exposed. A stored vtable is not automatically a correctly named method.
+
+### 4. Biome suffix typo
+Before: the suffix check contained an unintended space (`"_ wastes"`).
+
+Now: it checks `"_wastes"`.
+
+Why: the original string could never match the intended identifier suffix.
+
+## Remaining major engineering problems
+
+The initial changes do not yet solve general semantic function identification. The important remaining areas are:
+
+- Recover class-to-function associations for ordinary non-virtual methods, not just RTTI/vtable methods.
+- Improve ARM64 cross-reference analysis with decoded basic blocks, control-flow and data-flow rather than broad linear heuristics.
+- Establish function boundaries with evidence and confidence; do not treat fallback estimates as exact.
+- Complete and test RELR relocation handling and the supported DWARF/EH-frame encodings.
+- Strictly identify the binary version/build and architecture before applying version-specific packet IDs or analysis profiles.
+- Preserve shared implementation aliases where multiple classes resolve to the same function address.
+- Expose evidence, provenance and confidence in the exported symbol catalogue and inspector.
+
+## Intended semantic-analysis result
+
+The long-term product should be a searchable, build-specific catalogue of native functions and class/field information. A result should distinguish the function's RVA, file offset and (where meaningful) runtime address; keep field offsets separate from function addresses; and show the evidence and confidence behind every inferred name.
+
+Illustrative schema only (not recovered Bedrock data):
+
+```json
+{
+  "name": "Player::getHealth",
+  "class": "Player",
+  "address": "0x12345678",
+  "rva": "0x12345678",
+  "return_type": "float",
+  "confidence": "unverified",
+  "evidence": [
+    "class association",
+    "field access pattern",
+    "call references"
+  ]
+}
+```
+
+The example is not a claim that this function or address has been recovered. The tool should eventually let a researcher search for a method, inspect its decompilation and callers, and locate its build-specific address without manually searching thousands of anonymous functions.
