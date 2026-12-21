@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream
  */
 object Bedrock121111BundleExporter {
 
-    const val MODERN_SCHEMA_VERSION = "2.0.0"
+    const val MODERN_SCHEMA_VERSION = "2.1.0"
 
     fun exportModernBundle(
         extracted: ApkExtractor.ExtractedTarget,
@@ -68,7 +68,7 @@ object Bedrock121111BundleExporter {
             apkVersionHint = apkMeta.versionName,
             decompilePackets = options.decompilePackets,
             extractRegistries = options.extractRegistries,
-            includeAllVtables = options.includeAllSymbols,
+            includeAllSymbols = options.includeAllSymbols,
             outputJsonFile = rawRustJsonFile
         )
 
@@ -79,7 +79,7 @@ object Bedrock121111BundleExporter {
         val report = rustRoot.obj("report") ?: emptyMap()
         val exportPages = rustRoot.obj("exportPages") ?: emptyMap()
         val vtablePageFiles = exportPages.strArr("vtablePages")
-        val dynsymPageFiles = exportPages.strArr("dynsymPages")
+        val symbolPageFiles = exportPages.strArr("symbolPages")
         val ghidraLang = rustRoot.str("ghidraLanguageId") ?: "AARCH64:LE:64:v8A:default"
         val engineLabel = rustRoot.str("engine") ?: "mcpe_ghidra_rust + ghidra-decompiler 12.2"
 
@@ -152,9 +152,10 @@ object Bedrock121111BundleExporter {
             jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
             jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
             jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
-            jw.name("exportedDynsymSymbolsCount").value(exportPages.int("exportedDynsymSymbolsCount") ?: 0)
+            jw.name("exportedSymbolsCount").value(exportPages.int("exportedSymbolsCount") ?: 0)
             jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
             jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
+            jw.name("allSymbolsIncluded").value(exportPages.bool("allSymbolsIncluded"))
             jw.name("inferredStreamHelpersCount").value(report.int("inferred_stream_helpers_count") ?: 0)
             jw.name("neededSharedLibraries").beginArray()
             elf.headerSummary.neededSharedLibraries.forEach { jw.value(it) }
@@ -340,14 +341,15 @@ object Bedrock121111BundleExporter {
             jw.name("primaryVtablesCount").value(exportPages.int("primaryVtablesCount") ?: report.int("primary_vtables_count") ?: 0)
             jw.name("secondaryVtablesCount").value(exportPages.int("secondaryVtablesCount") ?: report.int("secondary_vtables_count") ?: 0)
             jw.name("exportedVtablesCount").value(exportPages.int("exportedVtablesCount") ?: 0)
-            jw.name("exportedDynsymSymbolsCount").value(exportPages.int("exportedDynsymSymbolsCount") ?: 0)
+            jw.name("exportedSymbolsCount").value(exportPages.int("exportedSymbolsCount") ?: 0)
             jw.name("totalExportableSymbolsCount").value(exportPages.int("totalExportableSymbolsCount") ?: 0)
             jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
+            jw.name("allSymbolsIncluded").value(exportPages.bool("allSymbolsIncluded"))
             jw.name("ehFrameFunctionCount").value(report.int("eh_frame_functions_count") ?: 0)
             jw.name("vtables")
             writePagedMiniJsonArray(jw, workDir, vtablePageFiles)
-            jw.name("dynsymSymbols")
-            writePagedMiniJsonArray(jw, workDir, dynsymPageFiles)
+            jw.name("symbols")
+            writePagedMiniJsonArray(jw, workDir, symbolPageFiles)
             jw.endObject()
         }
 
