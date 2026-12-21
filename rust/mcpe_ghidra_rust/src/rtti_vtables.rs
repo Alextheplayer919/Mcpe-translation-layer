@@ -53,6 +53,9 @@ pub struct RttiVtableDatabase {
     /// Best primary (offset_to_top == 0) vtable per class for legacy/simple lookups.
     pub primary_vtables_by_class: BTreeMap<String, RecoveredVtable>,
     pub vtable_by_address_point: BTreeMap<u64, String>,
+    /// Every class/slot association for a shared implementation; never collapse aliases to one arbitrary owner.
+    pub method_owner_candidates: HashMap<u64, Vec<(String, usize)>>,
+    /// Legacy single-owner view, populated only where an implementation has exactly one owner.
     pub method_owner_hints: HashMap<u64, (String, usize)>,
 }
 
@@ -438,22 +441,31 @@ impl RttiVtableDatabase {
         let mut ordered_vtables: Vec<&RecoveredVtable> = primary_vtables_by_class.values().collect();
         ordered_vtables.sort_by_key(|vt| (vt.ancestry_chain.len(), vt.class_name.len()));
 
-        let mut method_owner_hints: HashMap<u64, (String, usize)> = HashMap::new();
+        let mut method_owner_candidates: HashMap<u64, Vec<(String, usize)>> = HashMap::new();
         for vt in ordered_vtables {
             for slot in &vt.slots {
                 if !slot.is_pure_virtual && slot.target_vaddr != 0 {
-                    method_owner_hints
-                        .entry(slot.target_vaddr)
-                        .or_insert_with(|| (vt.class_name.clone(), slot.slot_index));
+                    let owners = method_owner_candidates.entry(slot.target_vaddr).or_default();
+                    let association = (vt.class_name.clone(), slot.slot_index);
+                    if !owners.contains(&association) {
+                        owners.push(association);
+                    }
                 }
             }
         }
+        let method_owner_hints = method_owner_candidates
+            .iter()
+            .filter_map(|(&addr, owners)| {
+                (owners.len() == 1).then(|| (addr, owners[0].clone()))
+            })
+            .collect();
 
         RttiVtableDatabase {
             rtti_by_vaddr,
             all_vtables,
             primary_vtables_by_class,
             vtable_by_address_point,
+            method_owner_candidates,
             method_owner_hints,
         }
     }
