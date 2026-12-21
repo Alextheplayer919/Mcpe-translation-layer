@@ -63,8 +63,16 @@ pub fn resolve_callee_display_name(
             return s.name.clone();
         }
     }
-    if let Some((cls, slot)) = rtti_db.method_owner_hints.get(&callee_vaddr) {
-        return format!("{cls}::vslot_{slot}");
+    if let Some(owners) = rtti_db.method_owner_candidates.get(&callee_vaddr) {
+        if owners.len() == 1 {
+            let (cls, slot) = &owners[0];
+            return format!("{cls}::vslot_{slot}");
+        }
+        // A shared implementation can belong to several base/derived vtables.
+        // Do not silently select whichever class happened to be scanned first.
+        if owners.len() > 1 {
+            return format!("shared_vtable_impl_{}", format_hex(callee_vaddr, elf.is_64bit));
+        }
     }
     format_hex(callee_vaddr, elf.is_64bit)
 }
