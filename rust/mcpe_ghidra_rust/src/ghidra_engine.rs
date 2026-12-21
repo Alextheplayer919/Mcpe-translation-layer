@@ -23,6 +23,10 @@ pub struct WireOpRecord {
 pub struct ThisFieldAccess {
     pub offset: u64,
     pub offset_hex: String,
+    /// Structural classification based on RTTI/vtable layout. This is not a source-level field name.
+    pub access_kind: String,
+    /// Layout evidence supporting a vptr classification; empty for ordinary/ambiguous accesses.
+    pub layout_evidence: Vec<String>,
     pub read_count: usize,
     pub write_count: usize,
     pub read_widths: Vec<u32>,
@@ -389,8 +393,14 @@ pub fn decompile_function_with_ghidra(
                 }
                 let (fields, shape) =
                     if let Some(receiver) = receiver_register.as_ref() {
-                        let (fields, returned) =
-                            recover_receiver_field_accesses(&pcodes, receiver, &callee_saved_registers);
+                        let known_vptr_offsets =
+                            known_vptr_offsets_for_method(entry_vaddr, display_name, rtti_db);
+                        let (fields, returned) = recover_receiver_field_accesses(
+                            &pcodes,
+                            receiver,
+                            &callee_saved_registers,
+                            &known_vptr_offsets,
+                        );
                         let shape = infer_method_shape(&fields, &returned, elf.is_64bit);
                         (fields, Some(shape))
                     } else {
@@ -628,10 +638,79 @@ fn push_unique_limited<T: PartialEq>(values: &mut Vec<T>, value: T, limit: usize
     }
 }
 
+/// Returns receiver offsets supported by the RTTI/vtable layout for every plausible owner.
+///
+/// A primary vtable proves a vptr at receiver offset zero. Secondary tables contribute
+/// possible secondary-vptr offsets, but those remain lower-confidence because a function's
+/// incoming `this` may already have been adjusted to a base subobject.
+fn known_vptr_offsets_for_method(
+    entry_vaddr: u64,
+    display_name: &str,
+    rtti_db: &RttiVtableDatabase,
+) -> BTreeMap<u64, Vec<String>> {
+    let mut owners: Vec<String> = rtti_db
+        .method_owner_candidates
+        .get(&entry_vaddr)
+        .map(|candidates| candidates.iter().map(|(class, _)| class.clone()).collect())
+        .unwrap_or_default();
+
+    if owners.is_empty() {
+        if let Some((class_name, _method_name)) = display_name.rsplit_once("::") {
+            if rtti_db.primary_vtables_by_class.contains_key(class_name)
+                || rtti_db.all_vtables.iter().any(|vtable| vtable.class_name == class_name)
+            {
+                owners.push(class_name.to_string());
+            }
+        }
+    }
+
+    owners.sort();
+    owners.dedup();
+    if owners.is_empty() {
+        return BTreeMap::new();
+    }
+
+    // Do not infer a layout from only some of several possible owners. Shared implementations
+    // must have the same offset supported by every candidate class before it is classified.
+    let mut owner_layouts = Vec::<BTreeMap<u64, String>>::new();
+    for owner in &owners {
+        let mut offsets = BTreeSet::new();
+        for vtable in rtti_db.all_vtables.iter().filter(|vtable| &vtable.class_name == owner) {
+            if vtable.offset_to_top <= 0 {
+                if let Some(offset) = vtable.offset_to_top.checked_neg().and_then(|n| u64::try_from(n).ok()) {
+                    if offset <= 0x1_0000 {
+                        offsets.insert(offset);
+                    }
+                }
+            }
+        }
+
+        // Compatibility with symbol-only/fallback primary tables if an older database has no
+        // entry in all_vtables for this class.
+        if offsets.is_empty() && rtti_db.primary_vtables_by_class.contains_key(owner) {
+            offsets.insert(0);
+        }
+
+        if offsets.is_empty() {
+            return BTreeMap::new();
+        }
+        owner_layouts.push(offsets.into_iter().map(|offset| (offset, owner.clone())).collect());
+    }
+
+    let mut result = BTreeMap::<u64, Vec<String>>::new();
+    for offset in owner_layouts[0].keys() {
+        if owner_layouts.iter().all(|layout| layout.contains_key(offset)) {
+            result.insert(*offset, owners.clone());
+        }
+    }
+    result
+}
+
 fn recover_receiver_field_accesses(
     instructions: &[InstructionPcode],
     receiver_register: &PcodeVarnode,
     callee_saved_registers: &[PcodeVarnode],
+    known_vptr_offsets: &BTreeMap<u64, Vec<String>>,
 ) -> (Vec<ThisFieldAccess>, Vec<u64>) {
     use ReceiverProvenance::{FieldValue, ThisOffset};
 
@@ -735,15 +814,42 @@ fn recover_receiver_field_accesses(
 
     let exported_fields = fields
         .into_iter()
-        .map(|(offset, stats)| ThisFieldAccess {
-            offset,
-            offset_hex: format!("0x{offset:x}"),
-            read_count: stats.read_count,
-            write_count: stats.write_count,
-            read_widths: stats.read_widths,
-            write_widths: stats.write_widths,
-            read_sites_hex: stats.read_sites.iter().map(|site| format!("0x{site:x}")).collect(),
-            write_sites_hex: stats.write_sites.iter().map(|site| format!("0x{site:x}")).collect(),
+        .map(|(offset, stats)| {
+            let (access_kind, layout_evidence) = if let Some(classes) = known_vptr_offsets.get(&offset) {
+                let kind = if offset == 0 {
+                    "vptr_candidate"
+                } else {
+                    "possible_secondary_vptr_candidate"
+                };
+                let evidence = classes
+                    .iter()
+                    .map(|class| {
+                        format!(
+                            "RTTI vtable layout for {class} supports a vptr at receiver offset 0x{offset:x}"
+                        )
+                    })
+                    .collect();
+                (kind.to_string(), evidence)
+            } else if offset == 0 {
+                // Offset zero is common for the primary vptr, but it is not proof by itself.
+                // Keep it visible without allowing it to contaminate field/name inference.
+                ("ambiguous_vptr_or_field".to_string(), Vec::new())
+            } else {
+                ("field_candidate".to_string(), Vec::new())
+            };
+
+            ThisFieldAccess {
+                offset,
+                offset_hex: format!("0x{offset:x}"),
+                access_kind,
+                layout_evidence,
+                read_count: stats.read_count,
+                write_count: stats.write_count,
+                read_widths: stats.read_widths,
+                write_widths: stats.write_widths,
+                read_sites_hex: stats.read_sites.iter().map(|site| format!("0x{site:x}")).collect(),
+                write_sites_hex: stats.write_sites.iter().map(|site| format!("0x{site:x}")).collect(),
+            }
         })
         .collect();
 
@@ -755,17 +861,41 @@ fn infer_method_shape(
     returned_fields: &[u64],
     is_64bit: bool,
 ) -> MethodShapeEvidence {
+    // Vptr observations and unresolved offset-zero accesses are deliberately excluded from
+    // semantic field classification. They remain in field_accesses with their access_kind.
+    let semantic_fields: Vec<&ThisFieldAccess> = fields
+        .iter()
+        .filter(|field| field.access_kind == "field_candidate")
+        .collect();
+    let semantic_offsets: HashSet<u64> = semantic_fields.iter().map(|field| field.offset).collect();
+    let semantic_returns: Vec<u64> = returned_fields
+        .iter()
+        .copied()
+        .filter(|offset| semantic_offsets.contains(offset))
+        .collect();
+
     let mut classification = "no_receiver_field_access_observed";
     let mut confidence = "unknown";
-    let only_field = fields.first().filter(|_| fields.len() == 1);
+    let only_field = semantic_fields.first().copied().filter(|_| semantic_fields.len() == 1);
 
-    if let (Some(field), [returned]) = (only_field, returned_fields) {
+    if semantic_fields.is_empty() {
+        if fields.iter().any(|field| {
+            field.access_kind == "vptr_candidate"
+                || field.access_kind == "possible_secondary_vptr_candidate"
+        }) {
+            classification = "vptr_access_only_candidate";
+            confidence = "low";
+        } else if fields.iter().any(|field| field.access_kind == "ambiguous_vptr_or_field") {
+            classification = "ambiguous_receiver_access_only";
+        }
+    } else if let (Some(field), [returned]) = (only_field, semantic_returns.as_slice()) {
         if field.offset == *returned && field.read_count > 0 && field.write_count == 0 {
             classification = "direct_single_field_return_candidate";
             confidence = "medium";
         }
     }
-    if confidence == "unknown" {
+
+    if confidence == "unknown" && !semantic_fields.is_empty() {
         if let Some(field) = only_field {
             if field.read_count > 0 && field.write_count == 0 {
                 classification = "single_field_read_candidate";
@@ -777,21 +907,27 @@ fn infer_method_shape(
                 classification = "single_field_mutator_candidate";
                 confidence = "low";
             }
-        } else if !fields.is_empty() {
+        } else {
             classification = "multi_field_access_candidate";
             confidence = "low";
         }
     }
 
+    let note = if semantic_fields.is_empty() && !fields.is_empty() {
+        "No semantic field shape was inferred because the observed receiver-relative accesses were classified as vptr candidates or ambiguous offset-zero accesses. These remain visible for review but are excluded from field/name inference. Other receiver-relative accesses are still candidates, not proven source-level fields."
+    } else {
+        "Receiver-relative LOAD/STORE evidence is inferred from the AArch64 x0 member-function receiver hypothesis. RTTI/vtable-supported vptr accesses and ambiguous offset-zero accesses are excluded from semantic field-shape inference. Field candidates are not source-level field names or proven C++ types. Branches and calls invalidate volatile provenance; this is not a path-sensitive CFG/SSA merge."
+    };
+
     MethodShapeEvidence {
         classification: classification.to_string(),
         confidence: confidence.to_string(),
-        returned_field_offsets: returned_fields
+        returned_field_offsets: semantic_returns
             .iter()
             .map(|offset| format_hex(*offset, is_64bit))
             .collect(),
-        analysis_scope: "sequential_sleigh_pcode_with_receiver_provenance".to_string(),
-        note: "Receiver-relative LOAD/STORE evidence is inferred from the AArch64 x0 member-function receiver hypothesis. Direct field-return evidence means a loaded receiver field reaches a P-code RETURN input through simple copies/casts. Branches and calls invalidate volatile provenance; this is not a path-sensitive CFG/SSA merge and does not recover a source-level method or field name.".to_string(),
+        analysis_scope: "sequential_sleigh_pcode_with_receiver_provenance_and_rtti_vptr_filter".to_string(),
+        note: note.to_string(),
     }
 }
 
@@ -891,7 +1027,7 @@ mod semantic_pcode_tests {
             )]),
         ];
 
-        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[], &BTreeMap::new());
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].offset, 0x28);
         assert_eq!(fields[0].read_count, 1);
@@ -919,7 +1055,7 @@ mod semantic_pcode_tests {
             )]),
         ];
 
-        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[], &BTreeMap::new());
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].offset, 0x34);
         assert_eq!(fields[0].write_count, 1);
@@ -946,7 +1082,130 @@ mod semantic_pcode_tests {
             )]),
         ];
 
-        let (fields, _) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        let (fields, _) = recover_receiver_field_accesses(&instructions, &receiver, &[], &BTreeMap::new());
         assert!(fields.is_empty());
     }
+    fn test_vptr_layout(offsets: &[(u64, &str)]) -> BTreeMap<u64, Vec<String>> {
+        let mut layout = BTreeMap::new();
+        for (offset, class_name) in offsets {
+            layout.entry(*offset).or_insert_with(Vec::new).push((*class_name).to_string());
+        }
+        layout
+    }
+
+    #[test]
+    fn primary_vptr_access_is_excluded_from_field_shape_inference() {
+        let receiver = reg(0, 8);
+        let instructions = vec![
+            instruction(0x4000, vec![operation(
+                OpCode::Load, Some(unique(0x400, 8)),
+                vec![constant(0, 4), receiver.clone()], Some("ram")
+            )]),
+            instruction(0x4004, vec![operation(
+                OpCode::IntAdd, Some(reg(16, 8)),
+                vec![receiver.clone(), constant(0x28, 8)], None
+            )]),
+            instruction(0x4008, vec![operation(
+                OpCode::Load, Some(unique(0x408, 4)),
+                vec![constant(0, 4), reg(16, 8)], Some("ram")
+            )]),
+        ];
+
+        let layout = test_vptr_layout(&[(0, "Player")]);
+        let (accesses, returned) =
+            recover_receiver_field_accesses(&instructions, &receiver, &[], &layout);
+
+        assert_eq!(accesses.len(), 2);
+        assert_eq!(accesses[0].offset, 0);
+        assert_eq!(accesses[0].access_kind, "vptr_candidate");
+        assert_eq!(accesses[0].layout_evidence.len(), 1);
+        assert_eq!(accesses[1].offset, 0x28);
+        assert_eq!(accesses[1].access_kind, "field_candidate");
+        assert_eq!(
+            infer_method_shape(&accesses, &returned, true).classification,
+            "single_field_read_candidate"
+        );
+    }
+
+    #[test]
+    fn offset_zero_without_layout_evidence_stays_ambiguous() {
+        let receiver = reg(0, 8);
+        let instructions = vec![instruction(0x5000, vec![operation(
+            OpCode::Load, Some(unique(0x500, 8)),
+            vec![constant(0, 4), receiver.clone()], Some("ram")
+        )])];
+
+        let (accesses, returned) =
+            recover_receiver_field_accesses(&instructions, &receiver, &[], &BTreeMap::new());
+
+        assert_eq!(accesses.len(), 1);
+        assert_eq!(accesses[0].access_kind, "ambiguous_vptr_or_field");
+        assert_eq!(
+            infer_method_shape(&accesses, &returned, true).classification,
+            "ambiguous_receiver_access_only"
+        );
+        assert_eq!(infer_method_shape(&accesses, &returned, true).confidence, "unknown");
+    }
+
+    #[test]
+    fn secondary_vtable_layout_is_reported_as_possible_vptr_not_field() {
+        let receiver = reg(0, 8);
+        let instructions = vec![
+            instruction(0x6000, vec![operation(
+                OpCode::IntAdd, Some(reg(16, 8)),
+                vec![receiver.clone(), constant(0x20, 8)], None
+            )]),
+            instruction(0x6004, vec![operation(
+                OpCode::Load, Some(unique(0x600, 8)),
+                vec![constant(0, 4), reg(16, 8)], Some("ram")
+            )]),
+        ];
+
+        let layout = test_vptr_layout(&[(0x20, "Player")]);
+        let (accesses, returned) =
+            recover_receiver_field_accesses(&instructions, &receiver, &[], &layout);
+
+        assert_eq!(accesses.len(), 1);
+        assert_eq!(accesses[0].access_kind, "possible_secondary_vptr_candidate");
+        assert_eq!(
+            infer_method_shape(&accesses, &returned, true).classification,
+            "vptr_access_only_candidate"
+        );
+    }
+
+    #[test]
+    fn shared_owner_layout_requires_an_offset_common_to_all_owners() {
+        use crate::rtti_vtables::{RecoveredVtable, RttiVtableDatabase};
+
+        let make_vtable = |class_name: &str, offset_to_top: i64| RecoveredVtable {
+            class_name: class_name.to_string(),
+            raw_zts: String::new(),
+            vtable_header_vaddr: 0,
+            address_point_vaddr: 0,
+            rtti_vaddr: 0,
+            offset_to_top,
+            base_classes: Vec::new(),
+            ancestry_chain: vec![class_name.to_string()],
+            slots: Vec::new(),
+        };
+        let mut owner_candidates = HashMap::new();
+        owner_candidates.insert(0x7000, vec![("Player".to_string(), 1), ("Mob".to_string(), 2)]);
+        let db = RttiVtableDatabase {
+            rtti_by_vaddr: BTreeMap::new(),
+            all_vtables: vec![
+                make_vtable("Player", 0),
+                make_vtable("Player", -0x20),
+                make_vtable("Mob", 0),
+            ],
+            primary_vtables_by_class: BTreeMap::new(),
+            vtable_by_address_point: BTreeMap::new(),
+            method_owner_candidates: owner_candidates,
+            method_owner_hints: HashMap::new(),
+        };
+
+        let offsets = known_vptr_offsets_for_method(0x7000, "shared_vtable_impl", &db);
+        assert_eq!(offsets.keys().copied().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(offsets.get(&0).unwrap().len(), 2);
+    }
+
 }
