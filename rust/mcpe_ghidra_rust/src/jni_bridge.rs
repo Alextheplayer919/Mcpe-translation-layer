@@ -129,7 +129,7 @@ pub extern "system" fn Java_io_mcpe_extractor_nativebridge_RustGhidraBridge_nati
     apk_version_hint: JString<'local>,
     decompile_packets: jboolean,
     extract_registries: jboolean,
-    include_all_vtables: jboolean,
+    include_all_symbols: jboolean,
     output_json_path: JString<'local>,
 ) -> jstring {
     let so_str = match read_jstring(&mut env, &so_path) {
@@ -154,7 +154,7 @@ pub extern "system" fn Java_io_mcpe_extractor_nativebridge_RustGhidraBridge_nati
             hint_opt,
             decompile_packets == JNI_TRUE,
             extract_registries == JNI_TRUE,
-            include_all_vtables == JNI_TRUE,
+            include_all_symbols == JNI_TRUE,
             Path::new(&out_str),
         )
     })) {
