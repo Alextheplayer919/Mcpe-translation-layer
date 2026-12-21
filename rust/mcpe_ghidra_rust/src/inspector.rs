@@ -43,8 +43,11 @@ pub struct SearchHit {
 struct VtableExportEntry<'a> {
     class_name: &'a str,
     raw_zts: &'a str,
+    vtable_header_vaddr_hex: String,
     vtable_vaddr_hex: String,
     rtti_vaddr_hex: String,
+    offset_to_top: i64,
+    is_secondary: bool,
     base_classes: &'a [String],
     ancestry_chain: &'a [String],
     slots: Vec<VtableSlotExport>,
@@ -68,6 +71,68 @@ struct SymbolExportEntry<'a> {
     file_offset_hex: Option<String>,
     size: u64,
     is_thumb: bool,
+}
+
+const VTABLE_EXPORT_PAGE_SIZE: usize = 256;
+const DYNSYM_EXPORT_PAGE_SIZE: usize = 2048;
+const DEFAULT_VTABLE_EXPORT_CAP: usize = 1500;
+const DEFAULT_DYNSYM_EXPORT_CAP: usize = 15000;
+
+fn export_page_path(output_json_path: &Path, kind: &str, page_index: usize) -> (PathBuf, String) {
+    let parent = output_json_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = output_json_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("bedrock_export");
+    let file_name = format!("{stem}.{kind}.{page_index:05}.json");
+    (parent.join(&file_name), file_name)
+}
+
+fn write_export_page<T: Serialize>(
+    output_json_path: &Path,
+    kind: &str,
+    page_index: usize,
+    entries: &[T],
+) -> Result<String, String> {
+    let (page_path, file_name) = export_page_path(output_json_path, kind, page_index);
+    let file = File::create(&page_path)
+        .map_err(|e| format!("Failed to create export page '{}': {e}", page_path.display()))?;
+    let writer = BufWriter::with_capacity(128 * 1024, file);
+    serde_json::to_writer(writer, entries)
+        .map_err(|e| format!("Failed to serialize export page '{}': {e}", page_path.display()))?;
+    Ok(file_name)
+}
+
+fn remove_stale_export_pages(output_json_path: &Path) -> Result<(), String> {
+    let parent = output_json_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = output_json_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("bedrock_export");
+    let vtable_prefix = format!("{stem}.vtables.");
+    let dynsym_prefix = format!("{stem}.dynsyms.");
+
+    let entries = std::fs::read_dir(parent)
+        .map_err(|e| format!("Failed to inspect export directory '{}': {e}", parent.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Failed to inspect export directory entry: {e}"))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&vtable_prefix) || name.starts_with(&dynsym_prefix) {
+            let path = entry.path();
+            if path.is_file() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to remove stale export page '{}': {e}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn open_or_reuse_session(so_path: &Path) -> Result<Arc<LoadedBedrockSession>, String> {
@@ -129,85 +194,164 @@ pub fn analyze_121111_and_write_json(
         extract_registries,
     );
 
-    // Export vtables (prioritize Packet, Block, Item, Actor, Payload, Cereal, Stream, Chunk classes, up to cap)
-    let vtable_cap = if include_all_vtables { 6000usize } else { 1500usize };
-    let mut selected_vtables: Vec<&RecoveredVtable> = rtti_db
-        .primary_vtables_by_class
-        .values()
-        .filter(|vt| is_relevant_export_class(&vt.class_name))
-        .collect();
-    if selected_vtables.len() < vtable_cap {
-        for vt in rtti_db.primary_vtables_by_class.values() {
-            if selected_vtables.len() >= vtable_cap {
-                break;
-            }
-            if !is_relevant_export_class(&vt.class_name) {
-                selected_vtables.push(vt);
+    // The full export is paged so the Android process never has to build one enormous
+    // JSON string/AST containing tens of thousands of RTTI tables and symbols.
+    remove_stale_export_pages(output_json_path)?;
+
+    let mut selected_vtables: Vec<&RecoveredVtable> = if include_all_vtables {
+        rtti_db.all_vtables.iter().collect()
+    } else {
+        let mut selected: Vec<&RecoveredVtable> = rtti_db
+            .primary_vtables_by_class
+            .values()
+            .filter(|vt| is_relevant_export_class(&vt.class_name))
+            .collect();
+        if selected.len() > DEFAULT_VTABLE_EXPORT_CAP {
+            selected.truncate(DEFAULT_VTABLE_EXPORT_CAP);
+        } else {
+            for vt in rtti_db.primary_vtables_by_class.values() {
+                if selected.len() >= DEFAULT_VTABLE_EXPORT_CAP {
+                    break;
+                }
+                if !is_relevant_export_class(&vt.class_name) {
+                    selected.push(vt);
+                }
             }
         }
-    } else {
-        selected_vtables.truncate(vtable_cap);
+        selected
+    };
+    selected_vtables.sort_by(|a, b| {
+        is_relevant_export_class(&b.class_name)
+            .cmp(&is_relevant_export_class(&a.class_name))
+            .then_with(|| a.class_name.cmp(&b.class_name))
+            .then_with(|| b.offset_to_top.cmp(&a.offset_to_top))
+            .then_with(|| a.address_point_vaddr.cmp(&b.address_point_vaddr))
+    });
+
+    let mut vtable_page_files = Vec::new();
+    for (page_index, chunk) in selected_vtables.chunks(VTABLE_EXPORT_PAGE_SIZE).enumerate() {
+        let exported_vtables: Vec<VtableExportEntry<'_>> = chunk
+            .iter()
+            .map(|vt| {
+                let slots = vt
+                    .slots
+                    .iter()
+                    .map(|s| {
+                        let resolved = if s.is_pure_virtual {
+                            "__cxa_pure_virtual".to_string()
+                        } else {
+                            resolve_callee_display_name(s.target_vaddr, &elf, &rtti_db, &custom_fn_names)
+                        };
+                        VtableSlotExport {
+                            slot_index: s.slot_index,
+                            slot_vaddr_hex: format_hex(s.slot_vaddr, elf.is_64bit),
+                            target_vaddr_hex: format_hex(s.target_vaddr, elf.is_64bit),
+                            is_thumb: s.is_thumb,
+                            is_pure_virtual: s.is_pure_virtual,
+                            resolved_name: resolved,
+                        }
+                    })
+                    .collect();
+                VtableExportEntry {
+                    class_name: &vt.class_name,
+                    raw_zts: &vt.raw_zts,
+                    vtable_header_vaddr_hex: format_hex(vt.vtable_header_vaddr, elf.is_64bit),
+                    vtable_vaddr_hex: format_hex(vt.address_point_vaddr, elf.is_64bit),
+                    rtti_vaddr_hex: format_hex(vt.rtti_vaddr, elf.is_64bit),
+                    offset_to_top: vt.offset_to_top,
+                    is_secondary: vt.offset_to_top != 0,
+                    base_classes: &vt.base_classes,
+                    ancestry_chain: &vt.ancestry_chain,
+                    slots,
+                }
+            })
+            .collect();
+        vtable_page_files.push(write_export_page(
+            output_json_path,
+            "vtables",
+            page_index,
+            &exported_vtables,
+        )?);
     }
 
-    let exported_vtables: Vec<VtableExportEntry<'_>> = selected_vtables
-        .iter()
-        .map(|vt| {
-            let slots = vt
-                .slots
-                .iter()
-                .take(96)
-                .map(|s| {
-                    let resolved = if s.is_pure_virtual {
-                        "__cxa_pure_virtual".to_string()
-                    } else {
-                        resolve_callee_display_name(s.target_vaddr, &elf, &rtti_db, &custom_fn_names)
-                    };
-                    VtableSlotExport {
-                        slot_index: s.slot_index,
-                        slot_vaddr_hex: format_hex(s.slot_vaddr, elf.is_64bit),
-                        target_vaddr_hex: format_hex(s.target_vaddr, elf.is_64bit),
-                        is_thumb: s.is_thumb,
-                        is_pure_virtual: s.is_pure_virtual,
-                        resolved_name: resolved,
-                    }
-                })
-                .collect();
-            VtableExportEntry {
-                class_name: &vt.class_name,
-                raw_zts: &vt.raw_zts,
-                vtable_vaddr_hex: format_hex(vt.address_point_vaddr, elf.is_64bit),
-                rtti_vaddr_hex: format_hex(vt.rtti_vaddr, elf.is_64bit),
-                base_classes: &vt.base_classes,
-                ancestry_chain: &vt.ancestry_chain,
-                slots,
-            }
-        })
-        .collect();
-
-    let exported_dynsyms: Vec<SymbolExportEntry<'_>> = elf
+    let total_exportable_dynsyms = elf
         .all_symbols
         .iter()
         .filter(|s| !s.name.is_empty() && s.vaddr != 0)
-        .take(15_000)
-        .map(|s| SymbolExportEntry {
-            mangled: &s.name,
-            demangled: &s.demangled,
-            vaddr_hex: format_hex(s.vaddr, elf.is_64bit),
+        .count();
+    let dynsym_limit = if include_all_vtables {
+        usize::MAX
+    } else {
+        DEFAULT_DYNSYM_EXPORT_CAP
+    };
+    let mut dynsym_page_files = Vec::new();
+    let mut dynsym_page_index = 0usize;
+    let mut exported_dynsym_count = 0usize;
+    let mut dynsym_batch: Vec<SymbolExportEntry<'_>> =
+        Vec::with_capacity(DYNSYM_EXPORT_PAGE_SIZE);
+
+    for symbol in elf
+        .all_symbols
+        .iter()
+        .filter(|s| !s.name.is_empty() && s.vaddr != 0)
+        .take(dynsym_limit)
+    {
+        dynsym_batch.push(SymbolExportEntry {
+            mangled: &symbol.name,
+            demangled: &symbol.demangled,
+            vaddr_hex: format_hex(symbol.vaddr, elf.is_64bit),
             file_offset_hex: elf
-                .vaddr_to_offset(s.vaddr)
+                .vaddr_to_offset(symbol.vaddr)
                 .map(|o| format_hex(o as u64, elf.is_64bit)),
-            size: s.size,
-            is_thumb: s.is_thumb,
-        })
-        .collect();
+            size: symbol.size,
+            is_thumb: symbol.is_thumb,
+        });
+        exported_dynsym_count += 1;
+
+        if dynsym_batch.len() == DYNSYM_EXPORT_PAGE_SIZE {
+            dynsym_page_files.push(write_export_page(
+                output_json_path,
+                "dynsyms",
+                dynsym_page_index,
+                &dynsym_batch,
+            )?);
+            dynsym_batch.clear();
+            dynsym_page_index += 1;
+        }
+    }
+    if !dynsym_batch.is_empty() {
+        dynsym_page_files.push(write_export_page(
+            output_json_path,
+            "dynsyms",
+            dynsym_page_index,
+            &dynsym_batch,
+        )?);
+    }
+
+    let secondary_vtable_count = rtti_db
+        .all_vtables
+        .iter()
+        .filter(|vt| vt.offset_to_top != 0)
+        .count();
 
     let full_payload = json!({
         "ok": true,
         "engine": "mcpe_ghidra_rust + ghidra-decompiler 12.2 (pure Rust)",
         "ghidraLanguageId": elf.ghidra_language_id(),
         "report": report,
-        "vtables": exported_vtables,
-        "dynsyms": exported_dynsyms,
+        "exportPages": {
+            "allVtablesIncluded": include_all_vtables,
+            "totalRecoveredVtables": rtti_db.all_vtables.len(),
+            "primaryVtablesCount": rtti_db.primary_vtables_by_class.len(),
+            "secondaryVtablesCount": secondary_vtable_count,
+            "exportedVtablesCount": selected_vtables.len(),
+            "exportedDynsymSymbolsCount": exported_dynsym_count,
+            "totalExportableSymbolsCount": total_exportable_dynsyms,
+            "vtablePageSize": VTABLE_EXPORT_PAGE_SIZE,
+            "dynsymPageSize": DYNSYM_EXPORT_PAGE_SIZE,
+            "vtablePages": vtable_page_files,
+            "dynsymPages": dynsym_page_files
+        }
     });
 
     if let Some(parent) = output_json_path.parent() {
@@ -224,9 +368,12 @@ pub fn analyze_121111_and_write_json(
         "abi": elf.abi_name(),
         "ghidraLanguageId": elf.ghidra_language_id(),
         "rttiClassesCount": rtti_db.rtti_by_vaddr.len(),
-        "vtablesCount": rtti_db.primary_vtables_by_class.len(),
+        "vtablesCount": rtti_db.all_vtables.len(),
+        "primaryVtablesCount": rtti_db.primary_vtables_by_class.len(),
+        "secondaryVtablesCount": secondary_vtable_count,
         "ehFrameCount": elf.eh_frame_funcs.len(),
         "dynsymCount": elf.dynsyms.len(),
+        "exportedDynsymSymbolsCount": exported_dynsym_count,
     })
     .to_string();
 
