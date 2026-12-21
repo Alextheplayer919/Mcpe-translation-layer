@@ -1,6 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use ghidra_decompiler::Program;
+use ghidra_decompiler::opcodes::OpCode;
+use ghidra_decompiler::{InstructionPcode, PcodeVarnode, Program};
 use serde::Serialize;
 
 use crate::arm64_analyzer::{inspect_aarch64_function, AArch64XrefIndex};
@@ -19,6 +20,28 @@ pub struct WireOpRecord {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct ThisFieldAccess {
+    pub offset: u64,
+    pub offset_hex: String,
+    pub read_count: usize,
+    pub write_count: usize,
+    pub read_widths: Vec<u32>,
+    pub write_widths: Vec<u32>,
+    pub read_sites_hex: Vec<String>,
+    pub write_sites_hex: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MethodShapeEvidence {
+    /// A body-shape hint, not a recovered source-level C++ method name.
+    pub classification: String,
+    pub confidence: String,
+    pub returned_field_offsets: Vec<String>,
+    pub analysis_scope: String,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct GhidraDecompiledFunction {
     pub role: String,
     pub mangled_symbol: String,
@@ -29,6 +52,12 @@ pub struct GhidraDecompiledFunction {
     pub size_bytes: u64,
     pub instruction_mode: String,
     pub accessed_this_offsets: Vec<String>,
+    /// Receiver-relative loads/stores recovered from structured SLEIGH P-code.
+    pub field_accesses: Vec<ThisFieldAccess>,
+    /// Conservative body-shape evidence; does not assert a semantic C++ name.
+    pub method_shape: Option<MethodShapeEvidence>,
+    pub pcode_instructions_analyzed: usize,
+    pub pcode_analysis_scope: String,
     pub int_constants: Vec<i64>,
     pub float_constants: Vec<f32>,
     pub wire_operations: Vec<WireOpRecord>,
@@ -325,23 +354,85 @@ pub fn decompile_function_with_ghidra(
         Err(_) => Vec::new(),
     };
 
-    // 3. Extract Ghidra P-code IR summary
-    let (pcode_op_count, pcode_preview) = match program.pcode(entry_vaddr, (est_size / 4).clamp(4, 64) as usize) {
-        Ok(pcodes) => {
-            let total: usize = pcodes.iter().map(|p| p.operations.len()).sum();
-            let mut preview = Vec::new();
-            'outer: for p in &pcodes {
-                for op in &p.operations {
-                    preview.push(format!("{}: {op}", format_hex(p.address, elf.is_64bit)));
-                    if preview.len() >= 32 {
-                        break 'outer;
+    // 3. Decode P-code for the entire bounded function range, not merely a 64-instruction preview.
+    // The range is based on the current function-size hint; this is still a sequential decode,
+    // not a path-sensitive CFG/SSA data-flow pass.
+    let has_member_context = rtti_db.method_owner_candidates.contains_key(&entry_vaddr)
+        || custom_fn_names.contains_key(&entry_vaddr)
+        || display_name.contains("::");
+    let receiver_register = if elf.machine == EM_AARCH64 && has_member_context {
+        program.register_info("x0").ok()
+    } else {
+        None
+    };
+    let callee_saved_registers: Vec<PcodeVarnode> = if receiver_register.is_some() {
+        (19..=29)
+            .filter_map(|index| program.register_info(&format!("x{index}")).ok())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let (pcode_op_count, pcode_preview, pcode_instructions_analyzed, pcode_analysis_scope,
+        field_accesses, method_shape) =
+        match program.pcode_range(entry_vaddr, est_size) {
+            Ok(pcodes) => {
+                let total: usize = pcodes.iter().map(|p| p.operations.len()).sum();
+                let mut preview = Vec::new();
+                'outer: for p in &pcodes {
+                    for op in &p.operations {
+                        preview.push(format!("{}: {op}", format_hex(p.address, elf.is_64bit)));
+                        if preview.len() >= 32 {
+                            break 'outer;
+                        }
                     }
                 }
+                let (fields, shape) =
+                    if let Some(receiver) = receiver_register.as_ref() {
+                        let (fields, returned) =
+                            recover_receiver_field_accesses(&pcodes, receiver, &callee_saved_registers);
+                        let shape = infer_method_shape(&fields, &returned, elf.is_64bit);
+                        (fields, Some(shape))
+                    } else {
+                        (Vec::new(), None)
+                    };
+                (
+                    total,
+                    preview,
+                    pcodes.len(),
+                    "full_estimated_function_range_linear_pcode".to_string(),
+                    fields,
+                    shape,
+                )
             }
-            (total, preview)
-        }
-        Err(_) => (0, Vec::new()),
-    };
+            Err(_) => {
+                // Keep the old small preview as a fallback when a malformed or partial
+                // function range cannot be translated in full.
+                match program.pcode(entry_vaddr, (est_size / 4).clamp(4, 64) as usize) {
+                    Ok(pcodes) => {
+                        let total: usize = pcodes.iter().map(|p| p.operations.len()).sum();
+                        let mut preview = Vec::new();
+                        'outer: for p in &pcodes {
+                            for op in &p.operations {
+                                preview.push(format!("{}: {op}", format_hex(p.address, elf.is_64bit)));
+                                if preview.len() >= 32 {
+                                    break 'outer;
+                                }
+                            }
+                        }
+                        (
+                            total,
+                            preview,
+                            pcodes.len(),
+                            "64_instruction_preview_fallback".to_string(),
+                            Vec::new(),
+                            None,
+                        )
+                    }
+                    Err(_) => (0, Vec::new(), 0, "unavailable".to_string(), Vec::new(), None),
+                }
+            }
+        };
 
     let mode = match (elf.machine, is_thumb) {
         (EM_AARCH64, _) => "AArch64 (Ghidra SLEIGH v8A)",
@@ -370,7 +461,15 @@ pub fn decompile_function_with_ghidra(
             .map(|o| format_hex(o as u64, elf.is_64bit)),
         size_bytes: est_size,
         instruction_mode: mode.to_string(),
-        accessed_this_offsets: facts.this_offsets.iter().map(|o| format!("0x{o:x}")).collect(),
+        accessed_this_offsets: if field_accesses.is_empty() {
+            facts.this_offsets.iter().map(|o| format!("0x{o:x}")).collect()
+        } else {
+            field_accesses.iter().map(|field| field.offset_hex.clone()).collect()
+        },
+        field_accesses,
+        method_shape,
+        pcode_instructions_analyzed,
+        pcode_analysis_scope,
         int_constants: facts.int_constants,
         float_constants: facts.float_constants,
         wire_operations,
@@ -381,6 +480,319 @@ pub fn decompile_function_with_ghidra(
         pseudocode,
         disassembly,
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReceiverProvenance {
+    ThisOffset(i64),
+    FieldValue { offset: i64 },
+}
+
+#[derive(Default)]
+struct FieldAccessStats {
+    read_count: usize,
+    write_count: usize,
+    read_widths: Vec<u32>,
+    write_widths: Vec<u32>,
+    read_sites: Vec<u64>,
+    write_sites: Vec<u64>,
+}
+
+type PcodeNodeKey = (String, u64, u32);
+
+fn pcode_node_key(node: &PcodeVarnode) -> PcodeNodeKey {
+    (node.space.clone(), node.offset, node.size)
+}
+
+fn pcode_const_signed(node: &PcodeVarnode) -> Option<i64> {
+    if node.space != "const" {
+        return None;
+    }
+    let bits = node.size.saturating_mul(8).min(64);
+    if bits == 0 {
+        return None;
+    }
+    if bits == 64 {
+        return Some(node.offset as i64);
+    }
+    let mask = (1u64 << bits) - 1;
+    let value = node.offset & mask;
+    let sign_bit = 1u64 << (bits - 1);
+    Some(((value ^ sign_bit).wrapping_sub(sign_bit)) as i64)
+}
+
+fn lookup_receiver_provenance(
+    node: &PcodeVarnode,
+    state: &HashMap<PcodeNodeKey, ReceiverProvenance>,
+) -> Option<ReceiverProvenance> {
+    state.get(&pcode_node_key(node)).copied()
+}
+
+fn set_receiver_provenance(
+    state: &mut HashMap<PcodeNodeKey, ReceiverProvenance>,
+    output: &PcodeVarnode,
+    value: Option<ReceiverProvenance>,
+) {
+    let end = output.offset.saturating_add(output.size as u64);
+    state.retain(|(space, offset, size), _| {
+        if space != &output.space {
+            return true;
+        }
+        let other_end = offset.saturating_add(*size as u64);
+        other_end <= output.offset || end <= *offset
+    });
+    if let Some(value) = value {
+        state.insert(pcode_node_key(output), value);
+    }
+}
+
+fn derive_receiver_provenance(
+    opcode: OpCode,
+    inputs: &[PcodeVarnode],
+    state: &HashMap<PcodeNodeKey, ReceiverProvenance>,
+) -> Option<ReceiverProvenance> {
+    use ReceiverProvenance::{FieldValue, ThisOffset};
+
+    match opcode {
+        OpCode::Copy | OpCode::Cast | OpCode::IntZext | OpCode::IntSext | OpCode::FloatFloat2float => {
+            inputs.first().and_then(|input| lookup_receiver_provenance(input, state))
+        }
+        OpCode::IntAdd => {
+            let left_value = inputs.first().and_then(|n| lookup_receiver_provenance(n, state));
+            let right_value = inputs.get(1).and_then(|n| lookup_receiver_provenance(n, state));
+            if let (Some(ThisOffset(base)), Some(delta)) =
+                (left_value, inputs.get(1).and_then(pcode_const_signed))
+            {
+                return base.checked_add(delta).map(ThisOffset);
+            }
+            if let (Some(delta), Some(ThisOffset(base))) =
+                (inputs.first().and_then(pcode_const_signed), right_value)
+            {
+                return base.checked_add(delta).map(ThisOffset);
+            }
+            None
+        }
+        OpCode::IntSub => {
+            let base = inputs.first().and_then(|n| lookup_receiver_provenance(n, state));
+            let delta = inputs.get(1).and_then(pcode_const_signed);
+            match (base, delta) {
+                (Some(ThisOffset(base)), Some(delta)) => base.checked_sub(delta).map(ThisOffset),
+                _ => None,
+            }
+        }
+        OpCode::Ptradd => {
+            let base = inputs.first().and_then(|n| lookup_receiver_provenance(n, state));
+            let index = inputs.get(1).and_then(pcode_const_signed);
+            let scale = inputs.get(2).and_then(pcode_const_signed);
+            match (base, index, scale) {
+                (Some(ThisOffset(base)), Some(index), Some(scale)) => index
+                    .checked_mul(scale)
+                    .and_then(|delta| base.checked_add(delta))
+                    .map(ThisOffset),
+                _ => None,
+            }
+        }
+        OpCode::Multiequal => {
+            let values: Vec<_> = inputs
+                .iter()
+                .filter_map(|input| lookup_receiver_provenance(input, state))
+                .collect();
+            if values.len() == inputs.len()
+                && values.first().is_some()
+                && values.iter().all(|value| *value == values[0])
+            {
+                values.first().copied()
+            } else {
+                None
+            }
+        }
+        _ => {
+            let _ = FieldValue { offset: 0 };
+            None
+        }
+    }
+}
+
+fn receiver_field_offset(value: ReceiverProvenance) -> Option<u64> {
+    match value {
+        ReceiverProvenance::ThisOffset(offset) if (0..=0x1_0000).contains(&offset) => {
+            Some(offset as u64)
+        }
+        _ => None,
+    }
+}
+
+fn push_unique_limited<T: PartialEq>(values: &mut Vec<T>, value: T, limit: usize) {
+    if values.len() < limit && !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn recover_receiver_field_accesses(
+    instructions: &[InstructionPcode],
+    receiver_register: &PcodeVarnode,
+    callee_saved_registers: &[PcodeVarnode],
+) -> (Vec<ThisFieldAccess>, Vec<u64>) {
+    use ReceiverProvenance::{FieldValue, ThisOffset};
+
+    let mut state = HashMap::<PcodeNodeKey, ReceiverProvenance>::new();
+    state.insert(pcode_node_key(receiver_register), ThisOffset(0));
+    let mut fields = BTreeMap::<u64, FieldAccessStats>::new();
+    let mut returned_fields = BTreeSet::<u64>::new();
+
+    for instruction in instructions {
+        let mut flow_barrier = false;
+        let mut unconditional_barrier = false;
+
+        for operation in &instruction.operations {
+            match operation.opcode {
+                OpCode::Load => {
+                    let address = operation.inputs.get(1);
+                    let receiver_offset = address
+                        .and_then(|node| lookup_receiver_provenance(node, &state))
+                        .and_then(receiver_field_offset);
+
+                    if operation.space.as_deref() == Some("ram") {
+                        if let (Some(offset), Some(output)) = (receiver_offset, operation.output.as_ref()) {
+                            let stats = fields.entry(offset).or_default();
+                            stats.read_count += 1;
+                            push_unique_limited(&mut stats.read_widths, output.size, 8);
+                            push_unique_limited(&mut stats.read_sites, instruction.address, 16);
+                            set_receiver_provenance(
+                                &mut state,
+                                output,
+                                Some(FieldValue { offset: offset as i64 }),
+                            );
+                        } else if let Some(output) = operation.output.as_ref() {
+                            set_receiver_provenance(&mut state, output, None);
+                        }
+                    } else if let Some(output) = operation.output.as_ref() {
+                        set_receiver_provenance(&mut state, output, None);
+                    }
+                }
+                OpCode::Store => {
+                    let address = operation.inputs.get(1);
+                    let value = operation.inputs.get(2);
+                    if operation.space.as_deref() == Some("ram") {
+                        if let (Some(offset), Some(value)) = (
+                            address
+                                .and_then(|node| lookup_receiver_provenance(node, &state))
+                                .and_then(receiver_field_offset),
+                            value,
+                        ) {
+                            let stats = fields.entry(offset).or_default();
+                            stats.write_count += 1;
+                            push_unique_limited(&mut stats.write_widths, value.size, 8);
+                            push_unique_limited(&mut stats.write_sites, instruction.address, 16);
+                        }
+                    }
+                }
+                OpCode::Return => {
+                    for input in operation.inputs.iter().rev() {
+                        if let Some(FieldValue { offset }) = lookup_receiver_provenance(input, &state) {
+                            if let Some(offset) = receiver_field_offset(ThisOffset(offset)) {
+                                returned_fields.insert(offset);
+                            }
+                            break;
+                        }
+                    }
+                }
+                OpCode::Branch | OpCode::Branchind => {
+                    flow_barrier = true;
+                    unconditional_barrier = true;
+                }
+                OpCode::Cbranch | OpCode::Call | OpCode::Callind => {
+                    flow_barrier = true;
+                }
+                _ => {
+                    if let Some(output) = operation.output.as_ref() {
+                        let provenance =
+                            derive_receiver_provenance(operation.opcode, &operation.inputs, &state);
+                        set_receiver_provenance(&mut state, output, provenance);
+                    }
+                }
+            }
+        }
+
+        if unconditional_barrier {
+            state.clear();
+        } else if flow_barrier {
+            // Sequential decoding cannot merge control-flow paths. Preserve only ABI
+            // callee-saved registers (x19-x29); invalidate volatile registers and temporaries.
+            state.retain(|(space, offset, size), _| {
+                space == "register"
+                    && callee_saved_registers.iter().any(|register| {
+                        if register.space != "register" {
+                            return false;
+                        }
+                        let node_end = offset.saturating_add(*size as u64);
+                        let reg_end = register.offset.saturating_add(register.size as u64);
+                        node_end > register.offset && reg_end > *offset
+                    })
+            });
+        }
+    }
+
+    let exported_fields = fields
+        .into_iter()
+        .map(|(offset, stats)| ThisFieldAccess {
+            offset,
+            offset_hex: format!("0x{offset:x}"),
+            read_count: stats.read_count,
+            write_count: stats.write_count,
+            read_widths: stats.read_widths,
+            write_widths: stats.write_widths,
+            read_sites_hex: stats.read_sites.iter().map(|site| format!("0x{site:x}")).collect(),
+            write_sites_hex: stats.write_sites.iter().map(|site| format!("0x{site:x}")).collect(),
+        })
+        .collect();
+
+    (exported_fields, returned_fields.into_iter().collect())
+}
+
+fn infer_method_shape(
+    fields: &[ThisFieldAccess],
+    returned_fields: &[u64],
+    is_64bit: bool,
+) -> MethodShapeEvidence {
+    let mut classification = "no_receiver_field_access_observed";
+    let mut confidence = "unknown";
+    let only_field = fields.first().filter(|_| fields.len() == 1);
+
+    if let (Some(field), [returned]) = (only_field, returned_fields) {
+        if field.offset == *returned && field.read_count > 0 && field.write_count == 0 {
+            classification = "direct_single_field_return_candidate";
+            confidence = "medium";
+        }
+    }
+    if confidence == "unknown" {
+        if let Some(field) = only_field {
+            if field.read_count > 0 && field.write_count == 0 {
+                classification = "single_field_read_candidate";
+                confidence = "low";
+            } else if field.write_count > 0 && field.read_count == 0 {
+                classification = "single_field_write_candidate";
+                confidence = "low";
+            } else if field.read_count > 0 && field.write_count > 0 {
+                classification = "single_field_mutator_candidate";
+                confidence = "low";
+            }
+        } else if !fields.is_empty() {
+            classification = "multi_field_access_candidate";
+            confidence = "low";
+        }
+    }
+
+    MethodShapeEvidence {
+        classification: classification.to_string(),
+        confidence: confidence.to_string(),
+        returned_field_offsets: returned_fields
+            .iter()
+            .map(|offset| format_hex(*offset, is_64bit))
+            .collect(),
+        analysis_scope: "sequential_sleigh_pcode_with_receiver_provenance".to_string(),
+        note: "Receiver-relative LOAD/STORE evidence is inferred from the AArch64 x0 member-function receiver hypothesis. Direct field-return evidence means a loaded receiver field reaches a P-code RETURN input through simple copies/casts. Branches and calls invalidate volatile provenance; this is not a path-sensitive CFG/SSA merge and does not recover a source-level method or field name.".to_string(),
+    }
 }
 
 pub fn format_hex(val: u64, is_64bit: bool) -> String {
@@ -424,4 +836,117 @@ fn make_unique_c_ident(raw: &str, vaddr: u64, used: &mut HashSet<String>) -> Str
         used.insert(candidate.clone());
     }
     candidate
+}
+
+#[cfg(test)]
+mod semantic_pcode_tests {
+    use super::*;
+    use ghidra_decompiler::{InstructionPcode, PcodeOperation, PcodeVarnode};
+
+    fn reg(offset: u64, size: u32) -> PcodeVarnode {
+        PcodeVarnode { space: "register".to_string(), offset, size }
+    }
+
+    fn unique(offset: u64, size: u32) -> PcodeVarnode {
+        PcodeVarnode { space: "unique".to_string(), offset, size }
+    }
+
+    fn constant(value: u64, size: u32) -> PcodeVarnode {
+        PcodeVarnode { space: "const".to_string(), offset: value, size }
+    }
+
+    fn instruction(address: u64, operations: Vec<PcodeOperation>) -> InstructionPcode {
+        InstructionPcode { address, length: 4, operations }
+    }
+
+    fn operation(
+        opcode: OpCode,
+        output: Option<PcodeVarnode>,
+        inputs: Vec<PcodeVarnode>,
+        space: Option<&str>,
+    ) -> PcodeOperation {
+        PcodeOperation {
+            opcode,
+            output,
+            inputs,
+            space: space.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn recovers_receiver_field_load_return_through_copy_and_add() {
+        let receiver = reg(0, 8);
+        let instructions = vec![
+            instruction(0x1000, vec![operation(
+                OpCode::IntAdd, Some(reg(16, 8)), vec![receiver.clone(), constant(0x28, 8)], None
+            )]),
+            instruction(0x1004, vec![operation(
+                OpCode::Load, Some(unique(0x100, 4)), vec![constant(0, 4), reg(16, 8)], Some("ram")
+            )]),
+            instruction(0x1008, vec![operation(
+                OpCode::Copy, Some(reg(0, 4)), vec![unique(0x100, 4)], None
+            )]),
+            instruction(0x100c, vec![operation(
+                OpCode::Return, None, vec![constant(0, 8), reg(0, 4)], None
+            )]),
+        ];
+
+        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].offset, 0x28);
+        assert_eq!(fields[0].read_count, 1);
+        assert_eq!(fields[0].read_widths, vec![4]);
+        assert_eq!(fields[0].write_count, 0);
+        assert_eq!(returned, vec![0x28]);
+
+        let shape = infer_method_shape(&fields, &returned, true);
+        assert_eq!(shape.classification, "direct_single_field_return_candidate");
+        assert_eq!(shape.confidence, "medium");
+    }
+
+    #[test]
+    fn recovers_receiver_field_store_as_write_evidence() {
+        let receiver = reg(0, 8);
+        let instructions = vec![
+            instruction(0x2000, vec![operation(
+                OpCode::IntAdd, Some(reg(16, 8)), vec![receiver.clone(), constant(0x34, 8)], None
+            )]),
+            instruction(0x2004, vec![operation(
+                OpCode::Store,
+                None,
+                vec![constant(0, 4), reg(16, 8), reg(8, 4)],
+                Some("ram"),
+            )]),
+        ];
+
+        let (fields, returned) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].offset, 0x34);
+        assert_eq!(fields[0].write_count, 1);
+        assert_eq!(fields[0].write_widths, vec![4]);
+        assert!(returned.is_empty());
+        assert_eq!(
+            infer_method_shape(&fields, &returned, true).classification,
+            "single_field_write_candidate"
+        );
+    }
+
+    #[test]
+    fn conditional_branch_does_not_reuse_volatile_receiver_aliases() {
+        let receiver = reg(0, 8);
+        let instructions = vec![
+            instruction(0x3000, vec![operation(
+                OpCode::IntAdd, Some(reg(16, 8)), vec![receiver.clone(), constant(0x18, 8)], None
+            )]),
+            instruction(0x3004, vec![operation(
+                OpCode::Cbranch, None, vec![constant(0x20, 8), constant(1, 1)], None
+            )]),
+            instruction(0x3008, vec![operation(
+                OpCode::Load, Some(reg(24, 4)), vec![constant(0, 4), reg(16, 8)], Some("ram")
+            )]),
+        ];
+
+        let (fields, _) = recover_receiver_field_accesses(&instructions, &receiver, &[]);
+        assert!(fields.is_empty());
+    }
 }
