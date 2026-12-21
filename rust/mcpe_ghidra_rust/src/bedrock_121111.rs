@@ -86,6 +86,49 @@ pub struct Bedrock121111AnalysisReport {
     pub attributes: Vec<NamespacedRegistryEntry>,
     pub biomes: Vec<NamespacedRegistryEntry>,
     pub entity_and_movement_methods: Vec<GhidraDecompiledFunction>,
+    /// Explicit coverage for the bounded Player/Mob/Actor vtable-method pass.
+    pub entity_focus_class_coverage: Vec<EntityFocusClassCoverage>,
+    /// Cross-method receiver-relative field candidates; never a complete source-level class layout.
+    pub class_field_candidates: Vec<ClassFieldCandidateAggregate>,
+}
+
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EntityFocusClassCoverage {
+    pub class_name: String,
+    pub concrete_vtable_method_candidates: usize,
+    pub analysed_method_bodies: usize,
+    pub per_class_decompile_cap: usize,
+    pub truncated_by_cap: bool,
+    pub selection_policy: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ClassFieldCandidateAggregate {
+    pub class_name: String,
+    pub offset: u64,
+    pub offset_hex: String,
+    pub read_count: usize,
+    pub write_count: usize,
+    pub read_widths: Vec<u32>,
+    pub write_widths: Vec<u32>,
+    pub observed_methods_count: usize,
+    pub analysed_methods_count: usize,
+    pub sample_methods: Vec<String>,
+    pub confidence: String,
+    pub status: String,
+    pub analysis_scope: String,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Default)]
+struct ClassFieldCandidateAccumulator {
+    read_count: usize,
+    write_count: usize,
+    read_widths: BTreeSet<u32>,
+    write_widths: BTreeSet<u32>,
+    observed_methods: BTreeSet<u64>,
+    sample_methods: BTreeSet<String>,
 }
 
 pub struct Bedrock121111Analyzer;
@@ -366,11 +409,24 @@ impl Bedrock121111Analyzer {
             .collect();
 
         // 8. Decompile key World/Chunk, Inventory, and Entity/Movement classes via RTTI + String Xrefs
-        let (world_and_chunk_methods, inventory_methods, entity_and_movement_methods) = if extract_registries {
+        let (world_and_chunk_methods, inventory_methods, mut entity_and_movement_methods) = if extract_registries {
             decompile_domain_subsystems(elf, rtti_db, xref_idx, &custom_fn_names)
         } else {
             (Vec::new(), Vec::new(), Vec::new())
         };
+
+        let (entity_focus_methods, entity_focus_class_coverage) = if extract_registries {
+            decompile_focus_entity_methods(
+                elf,
+                rtti_db,
+                xref_idx,
+                &custom_fn_names,
+                &entity_and_movement_methods,
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        entity_and_movement_methods.extend(entity_focus_methods);
 
         // 9. Version strings from .rodata
         let detected_version_strings: Vec<String> = xref_idx
@@ -396,6 +452,15 @@ impl Bedrock121111Analyzer {
             .iter()
             .filter(|s| s.name.starts_with("_ZN") && !s.name.starts_with("_ZNSt") && !s.name.starts_with("_ZNKSt"))
             .count();
+
+        let class_field_candidates = aggregate_class_field_candidates(
+            &packets,
+            &inner_stream_helpers,
+            &cereal_schemas,
+            &world_and_chunk_methods,
+            &inventory_methods,
+            &entity_and_movement_methods,
+        );
 
         let report = Bedrock121111AnalysisReport {
             detected_version_hint: version_hint,
@@ -429,6 +494,8 @@ impl Bedrock121111Analyzer {
             attributes,
             biomes,
             entity_and_movement_methods,
+            entity_focus_class_coverage,
+            class_field_candidates,
         };
 
         (report, custom_fn_names)
@@ -997,6 +1064,208 @@ fn decompile_domain_subsystems(
     );
 
     (world_methods, inv_methods, entity_methods)
+}
+
+
+/// Performs a bounded, explicit semantic-analysis sample of the three core actor classes.
+/// The cap is deliberate for on-device cost; coverage is exported so the sample cannot be
+/// mistaken for complete analysis of the vtable or class.
+fn decompile_focus_entity_methods(
+    elf: &MappedElf,
+    rtti_db: &RttiVtableDatabase,
+    xref_idx: &AArch64XrefIndex,
+    custom_fn_names: &HashMap<u64, String>,
+    existing_methods: &[GhidraDecompiledFunction],
+) -> (Vec<GhidraDecompiledFunction>, Vec<EntityFocusClassCoverage>) {
+    const PER_CLASS_CAP: usize = 48;
+    const TOTAL_CAP: usize = 144;
+
+    let focus_names = ["Actor", "Mob", "Player"];
+    let mut candidates_by_class = Vec::<(String, Vec<(usize, u64, bool)>)>::new();
+
+    for focus_name in focus_names {
+        let mut vtables: Vec<&RecoveredVtable> = rtti_db
+            .primary_vtables_by_class
+            .values()
+            .filter(|vtable| short_class_name(&vtable.class_name) == focus_name)
+            .collect();
+        vtables.sort_by(|a, b| a.class_name.cmp(&b.class_name));
+
+        for vtable in vtables {
+            let mut candidates = Vec::new();
+            let mut seen_for_class = HashSet::new();
+            for slot in vtable.slots.iter().skip(2) {
+                if slot.is_pure_virtual || slot.target_vaddr == 0 {
+                    continue;
+                }
+                if seen_for_class.insert(slot.target_vaddr) {
+                    candidates.push((slot.slot_index, slot.target_vaddr, slot.is_thumb));
+                }
+            }
+            candidates_by_class.push((vtable.class_name.clone(), candidates));
+        }
+    }
+
+    let existing_addresses: HashSet<u64> =
+        existing_methods.iter().map(|method| method.virtual_address).collect();
+    let mut attempted = existing_addresses.clone();
+    let mut analysed_addresses = existing_addresses;
+    let mut decompiled = Vec::<GhidraDecompiledFunction>::new();
+    let mut new_decompile_counts = HashMap::<String, usize>::new();
+
+    for (class_name, candidates) in &candidates_by_class {
+        if decompiled.len() >= TOTAL_CAP {
+            break;
+        }
+        let mut new_count = 0usize;
+        for (slot_index, target_vaddr, is_thumb) in candidates {
+            if decompiled.len() >= TOTAL_CAP || new_count >= PER_CLASS_CAP {
+                break;
+            }
+            if !attempted.insert(*target_vaddr) {
+                continue;
+            }
+
+            let display_name = format!("{class_name}::vslot_{slot_index}");
+            let size_hint = elf.eh_frame_function_size(*target_vaddr);
+            if let Ok(function) = decompile_function_with_ghidra(
+                elf,
+                rtti_db,
+                xref_idx,
+                custom_fn_names,
+                *target_vaddr,
+                *is_thumb,
+                "entity_class_focus",
+                &display_name,
+                None,
+                size_hint,
+            ) {
+                analysed_addresses.insert(*target_vaddr);
+                decompiled.push(function);
+                new_count += 1;
+            }
+        }
+        new_decompile_counts.insert(class_name.clone(), new_count);
+    }
+
+    let mut coverage = Vec::new();
+    for (class_name, candidates) in candidates_by_class {
+        let analysed_method_count = candidates
+            .iter()
+            .filter(|(_, address, _)| analysed_addresses.contains(address))
+            .count();
+        let candidate_count = candidates.len();
+        coverage.push(EntityFocusClassCoverage {
+            class_name: class_name.clone(),
+            concrete_vtable_method_candidates: candidate_count,
+            analysed_method_bodies: analysed_method_count,
+            per_class_decompile_cap: PER_CLASS_CAP,
+            truncated_by_cap: analysed_method_count < candidate_count,
+            selection_policy: "unique concrete virtual methods in slot order after the first two destructor slots; bounded on-device sample".to_string(),
+        });
+        let _ = new_decompile_counts.get(&class_name);
+    }
+
+    (decompiled, coverage)
+}
+
+fn aggregate_class_field_candidates(
+    packets: &[ModernPacketSpec],
+    stream_helpers: &[GhidraDecompiledFunction],
+    cereal_schemas: &[CerealSchemaEntry],
+    world_methods: &[GhidraDecompiledFunction],
+    inventory_methods: &[GhidraDecompiledFunction],
+    entity_methods: &[GhidraDecompiledFunction],
+) -> Vec<ClassFieldCandidateAggregate> {
+    let mut functions = Vec::<&GhidraDecompiledFunction>::new();
+    for packet in packets {
+        functions.extend(packet.methods.iter());
+    }
+    functions.extend(stream_helpers.iter());
+    functions.extend(
+        cereal_schemas
+            .iter()
+            .filter_map(|schema| schema.decompiled_bind_or_codec.as_ref()),
+    );
+    functions.extend(world_methods.iter());
+    functions.extend(inventory_methods.iter());
+    functions.extend(entity_methods.iter());
+
+    let mut analysed_by_class = BTreeMap::<String, BTreeSet<u64>>::new();
+    let mut aggregates = BTreeMap::<(String, u64), ClassFieldCandidateAccumulator>::new();
+    let mut seen_observations = HashSet::<(String, u64, u64)>::new();
+
+    for function in functions {
+        for class_name in &function.class_associations {
+            analysed_by_class
+                .entry(class_name.clone())
+                .or_default()
+                .insert(function.virtual_address);
+
+            for access in &function.field_accesses {
+                if access.access_kind != "field_candidate" {
+                    continue;
+                }
+                let observation_key = (
+                    class_name.clone(),
+                    function.virtual_address,
+                    access.offset,
+                );
+                if !seen_observations.insert(observation_key) {
+                    continue;
+                }
+
+                let aggregate = aggregates
+                    .entry((class_name.clone(), access.offset))
+                    .or_default();
+                aggregate.read_count += access.read_count;
+                aggregate.write_count += access.write_count;
+                aggregate.read_widths.extend(access.read_widths.iter().copied());
+                aggregate.write_widths.extend(access.write_widths.iter().copied());
+                aggregate.observed_methods.insert(function.virtual_address);
+                if aggregate.sample_methods.len() < 20 {
+                    aggregate.sample_methods.insert(function.demangled_symbol.clone());
+                }
+            }
+        }
+    }
+
+    aggregates
+        .into_iter()
+        .map(|((class_name, offset), aggregate)| {
+            let observed_methods_count = aggregate.observed_methods.len();
+            let analysed_methods_count = analysed_by_class
+                .get(&class_name)
+                .map(BTreeSet::len)
+                .unwrap_or(0);
+            let mut evidence = vec![
+                "receiver-relative P-code LOAD/STORE observations".to_string(),
+                format!("observed in {observed_methods_count} distinct decompiled method bodies"),
+            ];
+            if analysed_methods_count > 0 {
+                evidence.push(format!(
+                    "class coverage: {analysed_methods_count} method bodies analysed in this report"
+                ));
+            }
+
+            ClassFieldCandidateAggregate {
+                class_name,
+                offset,
+                offset_hex: format!("0x{offset:x}"),
+                read_count: aggregate.read_count,
+                write_count: aggregate.write_count,
+                read_widths: aggregate.read_widths.into_iter().collect(),
+                write_widths: aggregate.write_widths.into_iter().collect(),
+                observed_methods_count,
+                analysed_methods_count,
+                sample_methods: aggregate.sample_methods.into_iter().collect(),
+                confidence: if observed_methods_count >= 3 { "medium" } else { "low" }.to_string(),
+                status: "candidate".to_string(),
+                analysis_scope: "decompiled_methods_only_not_complete_class_layout".to_string(),
+                evidence,
+            }
+        })
+        .collect()
 }
 
 fn seed_domain_for_identifier(short: &str) -> Option<usize> {
