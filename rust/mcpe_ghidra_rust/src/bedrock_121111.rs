@@ -1445,3 +1445,20 @@ pub fn canonical_protocol_844_packet_ids() -> HashMap<&'static str, i32> {
         ("DebugDrawerPacket", 328),
     ])
 }
+
+
+#[cfg(test)]
+mod confidence_regression_tests {
+    use super::guess_fallback_domain;
+
+    #[test]
+    fn unknown_registry_identifiers_are_not_assumed_to_be_blocks() {
+        assert_eq!(guess_fallback_domain("unrecognised_identifier_987"), None);
+    }
+
+    #[test]
+    fn specific_item_name_signals_remain_classifiable() {
+        assert_eq!(guess_fallback_domain("diamond_sword"), Some(2));
+        assert_eq!(guess_fallback_domain("iron_pickaxe"), Some(2));
+    }
+}
