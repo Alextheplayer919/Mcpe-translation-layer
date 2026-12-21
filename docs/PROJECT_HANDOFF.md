@@ -226,3 +226,65 @@ Illustrative schema only (not recovered Bedrock data):
 ```
 
 The example is not a claim that this function or address has been recovered. The tool should eventually let a researcher search for a method, inspect its decompilation and callers, and locate its build-specific address without manually searching thousands of anonymous functions.
+
+
+## Proposed standard JSON record for recovered symbols
+
+The following is the proposed standard record format for recovered native symbols. It is a schema direction, not a claim that the example symbol or address has been recovered from Bedrock.
+
+```json
+{
+  "name": "Player::getHealth",
+  "kind": "method",
+  "class": "Player",
+  "binary": "libminecraftpe.so",
+  "build": "1.21.111",
+  "architecture": "arm64-v8a",
+  "address": "0x12345678",
+  "rva": "0x12345678",
+  "file_offset": "0x12345678",
+  "return_type": "float",
+  "parameters": [],
+  "confidence": "medium",
+  "status": "inferred",
+  "evidence": [
+    {
+      "type": "class_association",
+      "description": "Associated with the Player class through RTTI."
+    },
+    {
+      "type": "field_access",
+      "description": "Accesses a field consistent with health data."
+    },
+    {
+      "type": "call_references",
+      "description": "Referenced by other Player-related functions."
+    }
+  ]
+}
+```
+
+### Field semantics
+
+- `name`: recovered or inferred display name. Preserve the raw/original symbol separately when available.
+- `kind`: entity type, such as `method`, `function`, `field`, `class`, `vtable` or `thunk`.
+- `class`: owning/associated class when established; otherwise null or omitted.
+- `binary`, `build`, `architecture`: identify the exact analysed binary profile. Do not apply a result to another build merely because the version string looks similar.
+- `address`: address in the analysis image/address space. Document the convention used by the exporter.
+- `rva`: relative virtual address, calculated relative to the image base.
+- `file_offset`: byte offset in the ELF file. Keep this distinct from the RVA and analysis address.
+- `return_type` and `parameters`: use explicit unknown/unresolved values rather than inventing C++ types.
+- `confidence`: strength of the inference, not a measure of how useful the result is. Suggested values: `high`, `medium`, `low`, `unknown`.
+- `status`: epistemic state, such as `confirmed`, `inferred`, `candidate` or `unresolved`. A high-confidence inference is still not the same as a confirmed symbol.
+- `evidence`: structured, inspectable reasons supporting the result. Evidence entries should identify their source and relevant addresses/offsets when possible.
+
+### Important implementation rules
+
+1. Never use the example name or address as real recovered data; it is illustrative only.
+2. Keep raw facts (ELF symbols, RTTI names, relocation targets, exact offsets) separate from inferred labels.
+3. Do not assign `high` confidence from one weak heuristic. Record conflicting evidence and unresolved ambiguity.
+4. Represent missing values as null or omit optional fields; do not fabricate types, class ownership or addresses.
+5. Use the same envelope for functions, methods, fields, classes and vtables, with kind-specific detail fields where needed.
+6. Keep records build-specific and make the address convention explicit in the exported format.
+
+This schema is a proposed output contract. It still needs to be implemented in the Rust analysis model, JSON exporter, Android inspector and regression tests.
