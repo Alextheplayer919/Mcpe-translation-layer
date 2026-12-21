@@ -62,7 +62,7 @@ struct VtableSlotExport {
     is_pure_virtual: bool,
     resolved_name: String,
     /// Explicit candidate record: a slot label is not presented as a verified C++ method name.
-    candidate_name: String,
+    name: String,
     class: String,
     address_hex: String,
     file_offset_hex: Option<String>,
@@ -264,7 +264,7 @@ pub fn analyze_121111_and_write_json(
                             .as_ref()
                             .filter(|name| !name.is_empty())
                             .cloned();
-                        let candidate_name = symbol_name.unwrap_or_else(|| {
+                        let name = symbol_name.unwrap_or_else(|| {
                             format!("{}::vslot_{}", vt.class_name, s.slot_index)
                         });
                         let mut evidence = vec![
@@ -284,7 +284,7 @@ pub fn analyze_121111_and_write_json(
                             is_thumb: s.is_thumb,
                             is_pure_virtual: s.is_pure_virtual,
                             resolved_name: resolved,
-                            candidate_name,
+                            name,
                             class: vt.class_name.clone(),
                             address_hex: format_hex(s.target_vaddr, elf.is_64bit),
                             file_offset_hex: elf
