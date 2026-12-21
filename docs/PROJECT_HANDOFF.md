@@ -454,3 +454,48 @@ The next actual semantic-recovery stage must analyze function bodies and relatio
 - Candidate export and multi-owner handling are committed on `audit/fix-analysis-confidence`.
 - The semantic-change CI runs were still in progress when this section was written. Do not mark this feature as build-verified until the newest run completes successfully.
 - The previous export-only commit's CI run #40 completed successfully; that does not validate these newer semantic changes.
+
+## Semantic analysis research and first P-code improvement (2026-12-21)
+
+### Cross-project research
+
+The approach is based on techniques used in established reverse-engineering tools:
+
+- **Ghidra built-in C++ class recovery:** Ghidra's `RecoveredClassHelper` tracks vtable references together with P-code LOAD/STORE evidence to associate constructors, destructors and member operations with class structures. It also retains multiple class associations for a function when appropriate. This supports combining RTTI/vtable evidence with receiver-relative memory accesses instead of assigning semantic names from a vtable slot alone. See the [Ghidra source](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Features/Decompiler/ghidra_scripts/classrecovery/RecoveredClassHelper.java).
+- **Binary Ninja MLIL:** MLIL lifts registers into variables, associates types with variables/call sites, propagates constants and exposes data-flow APIs. This is a useful design reference for a future path-sensitive analysis layer, not a dependency recommendation for the Android build. See [Binary Ninja MLIL documentation](https://docs.binary.ninja/dev/bnil-mlil.html).
+- **DDisasm:** DDisasm combines multiple analyses and heuristics to infer code locations, symbols and function boundaries, then records the result in GTIRB. The general lesson is to combine independent evidence instead of trusting a single pattern. Its published evaluation is primarily about x86-64 binary rewriting, so it is not evidence that it will directly solve Bedrock ARM64 semantic naming. See [USENIX Security 2020 paper](https://www.usenix.org/conference/usenixsecurity20/presentation/flores-montoya) and [GrammaTech overview](https://www.grammatech.com/open-source-software/ddisasm/).
+- **RetDec:** RetDec documents RTTI/vtable-based C++ hierarchy reconstruction and high-level type/function reconstruction across multiple architectures, including AArch64. This supports keeping class hierarchy recovery, function identification and type inference as separate but connected layers. See [RetDec](https://github.com/avast/retdec).
+
+### What the current pinned dependency already provides
+
+The repository pins Reverse++ at `d4feea56f7c7d6202d51b481f1bf7b5b35881363`. At that revision, its public `Program::pcode_range(address, byte_length)` returns instruction-by-instruction P-code with operation codes, input/output varnodes and memory-space information. The project previously used `Program::pcode` for only up to 64 instructions as a debug preview. This left most of longer functions unanalyzed by the P-code layer even though the decompiler was already present.
+
+### First implementation — receiver-relative memory evidence
+
+Commit: `4c9bf284c91bcffadc1a43c9d7045078a96446a1`
+
+In `ghidra_engine.rs`:
+
+- P-code analysis now attempts the complete bounded estimated function range using `Program::pcode_range`, with the old short preview retained as a fallback.
+- For AArch64 entries that have a member-function/class hint, the initial `x0` register is treated as a *receiver hypothesis*. Simple pointer arithmetic and copies propagate receiver-relative provenance.
+- P-code RAM LOAD and STORE operations record field-offset candidates separately, including read/write counts, access widths and sample instruction sites.
+- A loaded receiver field that reaches a P-code RETURN through simple copies/casts can be reported as a direct-field-return *shape candidate*.
+- Branches and calls invalidate volatile register provenance. Callee-saved receiver aliases are retained conservatively.
+- Three synthetic P-code tests cover a field-read/return pattern, a field write, and alias invalidation after a conditional branch.
+- The output explicitly reports whether the full estimated range was analyzed or whether the short-preview fallback was used.
+
+### Limitations — do not overstate this
+
+This is **not** a full CFG/SSA or path-sensitive memory analysis. It linearly processes translated instructions and cannot reliably merge branch paths. The current receiver assumption applies only to AArch64 member-context candidates; non-member functions and ARM32 do not receive this new receiver-relative pass. A field offset is not a field name or a proven C++ type. A method-shape label is not a recovered source-level name. Optimized code, pointer aliasing, virtual dispatch, thunks, multiple inheritance adjustments and inlined methods need stronger analysis.
+
+No claim is made that this change identifies `Player::getHealth()`. It creates more useful evidence for a later ranking/classification phase.
+
+### Next technical stages
+
+1. Use real CFG/SSA or Ghidra P-code data-flow results to merge facts across basic blocks instead of linearly carrying register state.
+2. Recover constructor/destructor functions by tracing vtable-address stores and class-specific initialization patterns; correlate them with RTTI base-subobject offsets.
+3. Build a build-specific field catalogue from repeated receiver-relative loads/stores across methods and class constructors. Keep offsets, widths, access sites and confidence separate from inferred field labels.
+4. Rank method candidates using multiple independent features: returned-field patterns, writes, call graph neighbourhood, referenced strings/constants, vtable role, and cross-version function similarity. Do not assign a semantic name from any one feature.
+5. Add manually verified ground-truth functions and fields from the exact 1.21.111.1 library; measure precision and false positives before claiming an improvement factor.
+6. Evaluate external tools as offline validation aids only. Do not make DDisasm, Binary Ninja or RetDec runtime dependencies for the Android app without a separate portability, licensing and memory assessment.
+
