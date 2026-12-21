@@ -1726,7 +1726,8 @@ pub fn canonical_protocol_844_packet_ids() -> HashMap<&'static str, i32> {
 
 #[cfg(test)]
 mod confidence_regression_tests {
-    use super::guess_fallback_domain;
+    use super::{aggregate_class_field_candidates, guess_fallback_domain};
+    use crate::ghidra_engine::GhidraDecompiledFunction;
 
     #[test]
     fn unknown_registry_identifiers_are_not_assumed_to_be_blocks() {
