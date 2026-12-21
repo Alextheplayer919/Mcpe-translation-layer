@@ -2,6 +2,7 @@ package io.mcpe.extractor
 
 import io.mcpe.extractor.core.ExtractionOptions
 import io.mcpe.extractor.core.ItaniumDemangler
+import io.mcpe.extractor.core.MiniJson
 import io.mcpe.extractor.core.TranslationLayerExtractor
 import io.mcpe.extractor.nativebridge.RustGhidraBridge
 import org.junit.Assert.assertEquals
@@ -19,6 +20,15 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class ExtractorEngineTest {
+
+    @Test
+    fun testMiniJsonParsesPagedRootArrays() {
+        val records = MiniJson.parseArray("""[{"id":1},{"id":2}]""")
+        assertEquals(2, records.size)
+        assertEquals(1L, (records[0] as Map<*, *>)["id"])
+        assertEquals(2L, (records[1] as Map<*, *>)["id"])
+    }
+
 
     @Test
     fun testItaniumDemanglerMcpeAndVariadicPackSymbols() {
