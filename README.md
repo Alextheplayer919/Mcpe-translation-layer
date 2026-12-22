@@ -49,6 +49,18 @@ Starting in Bedrock `1.21.10+`, Mojang stripped `.dynsym` game symbols from `lib
 
 ---
 
+## Cross-Version Name Proposals
+
+`rust/mcpe_ghidra_rust/src/name_proposals.rs` transfers demangled `0.15.10` vtable names onto `1.21.111.1` slots as evidence-backed proposals. The host tool is built with:
+
+```bash
+cargo build --release --features name-proposals --bin name_proposals
+```
+
+On the `1.21.111.1` bundle it produced **43,983 proposals across 1,392 classes**, raising readable vtable coverage from **9.77%** to **19.13%**. The full report, a sample, and a summary are in `test-results/names_proposed*.json*`. See `docs/PROJECT_HANDOFF.md` for the method, confidence rules, and caveats.
+
+---
+
 ## Getting the Installable `.apk`
 
 Every push that changes non-`docs/` files runs [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml), which:

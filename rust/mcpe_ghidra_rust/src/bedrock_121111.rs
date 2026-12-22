@@ -9,6 +9,7 @@ use crate::elf_mapper::{read_u32_le, MappedElf, EM_AARCH64};
 use crate::ghidra_engine::{
     decompile_function_with_ghidra, format_hex, GhidraDecompiledFunction, WireOpRecord,
 };
+use crate::name_proposals::{classify_symbol_origin, SymbolOrigin};
 use crate::rtti_vtables::{RecoveredVtable, RttiVtableDatabase};
 
 pub const BEDROCK_121111_PROTOCOL_VERSION: i32 = 844;
@@ -450,7 +451,7 @@ impl Bedrock121111Analyzer {
         let game_dynsyms = elf
             .dynsyms
             .iter()
-            .filter(|s| s.name.starts_with("_ZN") && !s.name.starts_with("_ZNSt") && !s.name.starts_with("_ZNKSt"))
+            .filter(|s| classify_symbol_origin(&s.demangled) == SymbolOrigin::Game)
             .count();
 
         let class_field_candidates = aggregate_class_field_candidates(

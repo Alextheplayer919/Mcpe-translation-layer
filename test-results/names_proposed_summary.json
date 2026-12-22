@@ -1,0 +1,1843 @@
+{
+  "schema_version": "1.0.0",
+  "reference_version": "0.15.10",
+  "modern_vtable_count": 48724,
+  "modern_slot_count": 469792,
+  "symbol_backed_slot_count": 45877,
+  "proposal_count": 43983,
+  "classes_with_proposals": 1392,
+  "coverage_pct": 19.127613922757305,
+  "proposal_counts_by_source": {
+    "cross_version": 26231,
+    "inherited": 17752
+  },
+  "proposal_counts_by_confidence": {
+    "high": 424,
+    "low": 34371,
+    "medium": 9188
+  },
+  "symbol_origin_counts": {
+    "third_party": 66210,
+    "unknown": 21606
+  },
+  "slot_target_symbol_coverage": {
+    "total_slots": 469792,
+    "slots_with_any_symbol": 29975,
+    "slots_with_game_symbol": 0,
+    "any_symbol_pct": 6.380483277705879,
+    "game_symbol_pct": 0.0
+  },
+  "recommended_is_stripped_dynsym": true,
+  "top_classes": [
+    {
+      "class_name": "ServerPlayer",
+      "proposal_count": 248
+    },
+    {
+      "class_name": "RemotePlayer",
+      "proposal_count": 247
+    },
+    {
+      "class_name": "LocalPlayer",
+      "proposal_count": 246
+    },
+    {
+      "class_name": "SimulatedPlayer",
+      "proposal_count": 246
+    },
+    {
+      "class_name": "Player",
+      "proposal_count": 236
+    },
+    {
+      "class_name": "LavaSlime",
+      "proposal_count": 180
+    },
+    {
+      "class_name": "CaveSpider",
+      "proposal_count": 178
+    },
+    {
+      "class_name": "Witch",
+      "proposal_count": 177
+    },
+    {
+      "class_name": "Blaze",
+      "proposal_count": 176
+    },
+    {
+      "class_name": "HumanoidMonster",
+      "proposal_count": 176
+    },
+    {
+      "class_name": "Slime",
+      "proposal_count": 176
+    },
+    {
+      "class_name": "Spider",
+      "proposal_count": 176
+    },
+    {
+      "class_name": "Ghast",
+      "proposal_count": 175
+    },
+    {
+      "class_name": "PigZombie",
+      "proposal_count": 175
+    },
+    {
+      "class_name": "Skeleton",
+      "proposal_count": 175
+    },
+    {
+      "class_name": "Zombie",
+      "proposal_count": 175
+    },
+    {
+      "class_name": "ZombieVillager",
+      "proposal_count": 175
+    },
+    {
+      "class_name": "Creeper",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "EvocationIllager",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "Piglin",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "PiglinBrute",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "Pillager",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "Silverfish",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "VindicationIllager",
+      "proposal_count": 174
+    },
+    {
+      "class_name": "EnderMan",
+      "proposal_count": 172
+    }
+  ],
+  "samples": {
+    "Animal": [
+      {
+        "class_name": "Animal",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xc75f8d4",
+        "current_name": "Animal::vslot_1",
+        "proposed_name": "Animal::~Animal()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Animal::~Animal()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Animal::~Animal()",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 20
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 2,
+        "target_vaddr_hex": "0xc8657f0",
+        "current_name": "Animal::vslot_2",
+        "proposed_name": "Entity::_postInit()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::_postInit()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::_postInit()",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 74
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 3,
+        "target_vaddr_hex": "0xc865b48",
+        "current_name": "Animal::vslot_3",
+        "proposed_name": "Entity::reset()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::reset()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::reset()",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 65
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 4,
+        "target_vaddr_hex": "0xc936340",
+        "current_name": "Animal::vslot_4",
+        "proposed_name": "Entity::getOwnerEntityType()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::getOwnerEntityType()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getOwnerEntityType()",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 125
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 5,
+        "target_vaddr_hex": "0xc936bac",
+        "current_name": "Animal::vslot_5",
+        "proposed_name": "Entity::remove()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::remove()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::remove()",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 120
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 6,
+        "target_vaddr_hex": "0xc8728cc",
+        "current_name": "Animal::vslot_6",
+        "proposed_name": "Entity::setPos(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::setPos(Vec3 const&)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::setPos(Vec3 const&)",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 80
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 7,
+        "target_vaddr_hex": "0xc866d80",
+        "current_name": "Animal::vslot_7",
+        "proposed_name": "Entity::getPos() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::getPos() const",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPos() const",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 81
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 8,
+        "target_vaddr_hex": "0xc877f60",
+        "current_name": "Animal::vslot_8",
+        "proposed_name": "Entity::getPosOld() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::getPosOld() const",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosOld() const",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 68
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 9,
+        "target_vaddr_hex": "0xc7668a0",
+        "current_name": "Animal::vslot_9",
+        "proposed_name": "Entity::getPosExtrapolated(float) const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::getPosExtrapolated(float) const",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosExtrapolated(float) const",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 10,
+        "target_vaddr_hex": "0xc95ef2c",
+        "current_name": "Animal::vslot_10",
+        "proposed_name": "Entity::getVelocity() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::getVelocity() const",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getVelocity() const",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 120
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 11,
+        "target_vaddr_hex": "0xc951e60",
+        "current_name": "Animal::vslot_11",
+        "proposed_name": "Entity::move(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::move(Vec3 const&)",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::move(Vec3 const&)",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 124
+      },
+      {
+        "class_name": "Animal",
+        "slot_index": 12,
+        "target_vaddr_hex": "0xc93cc68",
+        "current_name": "Animal::vslot_12",
+        "proposed_name": "Entity::checkBlockCollisions(AABB const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 56",
+          "reference symbol: Entity::checkBlockCollisions(AABB const&)",
+          "reference owner is an alias of a base of Animal"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::checkBlockCollisions(AABB const&)",
+        "slot_count_delta": 56,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Animal",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 109
+      }
+    ],
+    "CarrotBlock": [
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xd4f8218",
+        "current_name": "CarrotBlock::vslot_1",
+        "proposed_name": "CarrotBlock::~CarrotBlock()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: CarrotBlock::~CarrotBlock()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "CarrotBlock::~CarrotBlock()",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 2,
+        "target_vaddr_hex": "0xd50d140",
+        "current_name": "CarrotBlock::vslot_2",
+        "proposed_name": "CropBlock::tick(BlockSource&, BlockPos const&, Random&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: CropBlock::tick(BlockSource&, BlockPos const&, Random&)",
+          "slot is in the stable prefix",
+          "reference owner is an exact base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "CropBlock::tick(BlockSource&, BlockPos const&, Random&)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 278
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 3,
+        "target_vaddr_hex": "0xd50d4cc",
+        "current_name": "CarrotBlock::vslot_3",
+        "proposed_name": "Block::getCollisionShape(AABB&, BlockSource&, BlockPos const&, Entity*)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::getCollisionShape(AABB&, BlockSource&, BlockPos const&, Entity*)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::getCollisionShape(AABB&, BlockSource&, BlockPos const&, Entity*)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 270
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 4,
+        "target_vaddr_hex": "0xd50d5a0",
+        "current_name": "CarrotBlock::vslot_4",
+        "proposed_name": "Block::isObstructingChests(BlockSource&, BlockPos const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::isObstructingChests(BlockSource&, BlockPos const&)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::isObstructingChests(BlockSource&, BlockPos const&)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 264
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 5,
+        "target_vaddr_hex": "0xd4da49c",
+        "current_name": "CarrotBlock::vslot_5",
+        "proposed_name": "Block::randomlyModifyPosition(BlockPos const&, int&) const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::randomlyModifyPosition(BlockPos const&, int&) const",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::randomlyModifyPosition(BlockPos const&, int&) const",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 6,
+        "target_vaddr_hex": "0xd50d8d0",
+        "current_name": "CarrotBlock::vslot_6",
+        "proposed_name": "Block::randomlyModifyPosition(BlockPos const&) const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::randomlyModifyPosition(BlockPos const&) const",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::randomlyModifyPosition(BlockPos const&) const",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 271
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 7,
+        "target_vaddr_hex": "0xd50d988",
+        "current_name": "CarrotBlock::vslot_7",
+        "proposed_name": "Block::addAABBs(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::addAABBs(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::addAABBs(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 262
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 8,
+        "target_vaddr_hex": "0xd50dc0c",
+        "current_name": "CarrotBlock::vslot_8",
+        "proposed_name": "CropBlock::getAABB(BlockSource&, BlockPos const&, AABB&, int, bool, int)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: CropBlock::getAABB(BlockSource&, BlockPos const&, AABB&, int, bool, int)",
+          "reference owner is an exact base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "CropBlock::getAABB(BlockSource&, BlockPos const&, AABB&, int, bool, int)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 267
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 9,
+        "target_vaddr_hex": "0xd4e2520",
+        "current_name": "CarrotBlock::vslot_9",
+        "proposed_name": "Block::addCollisionShapes(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&, Entity*)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::addCollisionShapes(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&, Entity*)",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::addCollisionShapes(BlockSource&, BlockPos const&, AABB const*, std::vector<AABB, std::allocator<AABB>>&, Entity*)",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 10,
+        "target_vaddr_hex": "0xd50df0c",
+        "current_name": "CarrotBlock::vslot_10",
+        "proposed_name": "CropBlock::isCropBlock() const",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: CropBlock::isCropBlock() const",
+          "reference owner is an exact base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "CropBlock::isCropBlock() const",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 262
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 11,
+        "target_vaddr_hex": "0xd50df1c",
+        "current_name": "CarrotBlock::vslot_11",
+        "proposed_name": "Block::isContainerBlock() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::isContainerBlock() const",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::isContainerBlock() const",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 218
+      },
+      {
+        "class_name": "CarrotBlock",
+        "slot_index": 12,
+        "target_vaddr_hex": "0xd50df24",
+        "current_name": "CarrotBlock::vslot_12",
+        "proposed_name": "Block::isCraftingBlock() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 37",
+          "reference symbol: Block::isCraftingBlock() const",
+          "reference owner is an alias of a base of CarrotBlock"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Block::isCraftingBlock() const",
+        "slot_count_delta": 37,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "CarrotBlock",
+          "CropBlock",
+          "FoliageBlock",
+          "BlockType"
+        ],
+        "other_vtable_associations": 278
+      }
+    ],
+    "Level": [
+      {
+        "class_name": "Level",
+        "slot_index": 0,
+        "target_vaddr_hex": "0xd6a66cc",
+        "current_name": "Level::vslot_0",
+        "proposed_name": "Level::~Level()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: Level::~Level()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Level::~Level()",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xd6a8324",
+        "current_name": "Level::vslot_1",
+        "proposed_name": "Level::~Level()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: Level::~Level()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Level::~Level()",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 2,
+        "target_vaddr_hex": "0xd6a39d0",
+        "current_name": "Level::vslot_2",
+        "proposed_name": "BlockSourceListener::onSourceCreated(BlockSource&)",
+        "name_source": "inherited",
+        "confidence": "low",
+        "evidence": [
+          "nearest ancestor BlockSourceListener has slot 2 named BlockSourceListener::onSourceCreated(BlockSource&)",
+          "ancestor name source: cross_version"
+        ],
+        "reference_version": null,
+        "reference_symbol": "BlockSourceListener::onSourceCreated(BlockSource&)",
+        "slot_count_delta": null,
+        "inherited_from": "BlockSourceListener",
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 3,
+        "target_vaddr_hex": "0xd6a8330",
+        "current_name": "Level::vslot_3",
+        "proposed_name": "BlockSourceListener::onSourceDestroyed(BlockSource&)",
+        "name_source": "inherited",
+        "confidence": "low",
+        "evidence": [
+          "nearest ancestor BlockSourceListener has slot 3 named BlockSourceListener::onSourceDestroyed(BlockSource&)",
+          "ancestor name source: cross_version"
+        ],
+        "reference_version": null,
+        "reference_symbol": "BlockSourceListener::onSourceDestroyed(BlockSource&)",
+        "slot_count_delta": null,
+        "inherited_from": "BlockSourceListener",
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 1
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 4,
+        "target_vaddr_hex": "0xd6a8af4",
+        "current_name": "Level::vslot_4",
+        "proposed_name": "BlockSourceListener::onBlocksDirty(BlockSource&, BlockPos const&, BlockPos const&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onBlocksDirty(BlockSource&, BlockPos const&, BlockPos const&)",
+          "slot is in the stable prefix",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onBlocksDirty(BlockSource&, BlockPos const&, BlockPos const&)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 5,
+        "target_vaddr_hex": "0xd6a9178",
+        "current_name": "Level::vslot_5",
+        "proposed_name": "BlockSourceListener::onAreaChanged(BlockSource&, BlockPos const&, BlockPos const&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onAreaChanged(BlockSource&, BlockPos const&, BlockPos const&)",
+          "slot is in the stable prefix",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onAreaChanged(BlockSource&, BlockPos const&, BlockPos const&)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 6,
+        "target_vaddr_hex": "0xd6a9184",
+        "current_name": "Level::vslot_6",
+        "proposed_name": "BlockSourceListener::onBlockChanged(BlockSource&, BlockPos const&, FullBlock, FullBlock, int)",
+        "name_source": "inherited",
+        "confidence": "low",
+        "evidence": [
+          "nearest ancestor BlockSourceListener has slot 6 named BlockSourceListener::onBlockChanged(BlockSource&, BlockPos const&, FullBlock, FullBlock, int)",
+          "ancestor name source: cross_version"
+        ],
+        "reference_version": null,
+        "reference_symbol": "BlockSourceListener::onBlockChanged(BlockSource&, BlockPos const&, FullBlock, FullBlock, int)",
+        "slot_count_delta": null,
+        "inherited_from": "BlockSourceListener",
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 7,
+        "target_vaddr_hex": "0xd6a9198",
+        "current_name": "Level::vslot_7",
+        "proposed_name": "BlockSourceListener::onBrightnessChanged(BlockSource&, BlockPos const&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onBrightnessChanged(BlockSource&, BlockPos const&)",
+          "slot is in the stable prefix",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onBrightnessChanged(BlockSource&, BlockPos const&)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 8,
+        "target_vaddr_hex": "0xd6a91f4",
+        "current_name": "Level::vslot_8",
+        "proposed_name": "BlockSourceListener::onBlockEntityChanged(BlockSource&, BlockEntity&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onBlockEntityChanged(BlockSource&, BlockEntity&)",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onBlockEntityChanged(BlockSource&, BlockEntity&)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 9,
+        "target_vaddr_hex": "0xd6a92f8",
+        "current_name": "Level::vslot_9",
+        "proposed_name": "BlockSourceListener::onEntityChanged(BlockSource&, Entity&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onEntityChanged(BlockSource&, Entity&)",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onEntityChanged(BlockSource&, Entity&)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 10,
+        "target_vaddr_hex": "0xd6a5a6c",
+        "current_name": "Level::vslot_10",
+        "proposed_name": "BlockSourceListener::onBlockEntityRemoved(BlockSource&, std::unique_ptr<BlockEntity, std::default_delete<BlockEntity>>)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onBlockEntityRemoved(BlockSource&, std::unique_ptr<BlockEntity, std::default_delete<BlockEntity>>)",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onBlockEntityRemoved(BlockSource&, std::unique_ptr<BlockEntity, std::default_delete<BlockEntity>>)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Level",
+        "slot_index": 11,
+        "target_vaddr_hex": "0xd6a9190",
+        "current_name": "Level::vslot_11",
+        "proposed_name": "BlockSourceListener::onBlockEvent(BlockSource&, int, int, int, int, int)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 362",
+          "reference symbol: BlockSourceListener::onBlockEvent(BlockSource&, int, int, int, int, int)",
+          "reference owner is an exact base of Level"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "BlockSourceListener::onBlockEvent(BlockSource&, int, int, int, int, int)",
+        "slot_count_delta": 362,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Level",
+          "ILevel",
+          "Bedrock::EnableNonOwnerReferences",
+          "BlockSourceListener",
+          "IWorldRegistriesProvider"
+        ],
+        "other_vtable_associations": 2
+      }
+    ],
+    "LoginPacket": [
+      {
+        "class_name": "LoginPacket",
+        "slot_index": 0,
+        "target_vaddr_hex": "0xa866b5c",
+        "current_name": "LoginPacket::vslot_0",
+        "proposed_name": "LoginPacket::~LoginPacket()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: LoginPacket::~LoginPacket()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "LoginPacket::~LoginPacket()",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "LoginPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "LoginPacket",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xa866ba4",
+        "current_name": "LoginPacket::vslot_1",
+        "proposed_name": "LoginPacket::~LoginPacket()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: LoginPacket::~LoginPacket()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "LoginPacket::~LoginPacket()",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "LoginPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "LoginPacket",
+        "slot_index": 4,
+        "target_vaddr_hex": "0x9c22b9c",
+        "current_name": "LoginPacket::vslot_4",
+        "proposed_name": "LoginPacket::read(RakNet::BitStream*)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: LoginPacket::read(RakNet::BitStream*)",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "LoginPacket::read(RakNet::BitStream*)",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "LoginPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 210
+      }
+    ],
+    "Mob": [
+      {
+        "class_name": "Mob",
+        "slot_index": 0,
+        "target_vaddr_hex": "0xc86c268",
+        "current_name": "Mob::vslot_0",
+        "proposed_name": "Mob::~Mob()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Mob::~Mob()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Mob::~Mob()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 81
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xc865820",
+        "current_name": "Mob::vslot_1",
+        "proposed_name": "Mob::~Mob()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Mob::~Mob()",
+          "slot is in the stable prefix",
+          "self destructor slot is ABI-stable"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Mob::~Mob()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 35
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 2,
+        "target_vaddr_hex": "0xc8657f0",
+        "current_name": "Mob::vslot_2",
+        "proposed_name": "Entity::_postInit()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::_postInit()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::_postInit()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 74
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 3,
+        "target_vaddr_hex": "0xc865b48",
+        "current_name": "Mob::vslot_3",
+        "proposed_name": "Entity::reset()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::reset()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::reset()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 65
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 4,
+        "target_vaddr_hex": "0xc936340",
+        "current_name": "Mob::vslot_4",
+        "proposed_name": "Entity::getOwnerEntityType()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::getOwnerEntityType()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getOwnerEntityType()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 125
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 5,
+        "target_vaddr_hex": "0xc936bac",
+        "current_name": "Mob::vslot_5",
+        "proposed_name": "Entity::remove()",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::remove()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::remove()",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 120
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 6,
+        "target_vaddr_hex": "0xc8728cc",
+        "current_name": "Mob::vslot_6",
+        "proposed_name": "Entity::setPos(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::setPos(Vec3 const&)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::setPos(Vec3 const&)",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 80
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 7,
+        "target_vaddr_hex": "0xc866d80",
+        "current_name": "Mob::vslot_7",
+        "proposed_name": "Entity::getPos() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::getPos() const",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPos() const",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 81
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 8,
+        "target_vaddr_hex": "0xc877f60",
+        "current_name": "Mob::vslot_8",
+        "proposed_name": "Entity::getPosOld() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::getPosOld() const",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosOld() const",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 68
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 9,
+        "target_vaddr_hex": "0xc866d5c",
+        "current_name": "Mob::vslot_9",
+        "proposed_name": "Entity::getPosExtrapolated(float) const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::getPosExtrapolated(float) const",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosExtrapolated(float) const",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 10,
+        "target_vaddr_hex": "0xc95ef2c",
+        "current_name": "Mob::vslot_10",
+        "proposed_name": "Entity::getVelocity() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::getVelocity() const",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getVelocity() const",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 120
+      },
+      {
+        "class_name": "Mob",
+        "slot_index": 11,
+        "target_vaddr_hex": "0xc951e60",
+        "current_name": "Mob::vslot_11",
+        "proposed_name": "Entity::move(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 43",
+          "reference symbol: Entity::move(Vec3 const&)",
+          "reference owner is an alias of a base of Mob"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::move(Vec3 const&)",
+        "slot_count_delta": 43,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 124
+      }
+    ],
+    "MovePlayerPacket": [
+      {
+        "class_name": "MovePlayerPacket",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xa866e00",
+        "current_name": "MovePlayerPacket::vslot_1",
+        "proposed_name": "MovePlayerPacket::~MovePlayerPacket()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: MovePlayerPacket::~MovePlayerPacket()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "MovePlayerPacket::~MovePlayerPacket()",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "MovePlayerPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "MovePlayerPacket",
+        "slot_index": 4,
+        "target_vaddr_hex": "0x9c22b9c",
+        "current_name": "MovePlayerPacket::vslot_4",
+        "proposed_name": "MovePlayerPacket::read(RakNet::BitStream*)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: MovePlayerPacket::read(RakNet::BitStream*)",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "MovePlayerPacket::read(RakNet::BitStream*)",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "MovePlayerPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 210
+      },
+      {
+        "class_name": "MovePlayerPacket",
+        "slot_index": 5,
+        "target_vaddr_hex": "0x9a88c98",
+        "current_name": "MovePlayerPacket::vslot_5",
+        "proposed_name": "MovePlayerPacket::handle(RakNet::RakNetGUID const&, NetEventCallback*) const",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 11",
+          "reference symbol: MovePlayerPacket::handle(RakNet::RakNetGUID const&, NetEventCallback*) const",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "MovePlayerPacket::handle(RakNet::RakNetGUID const&, NetEventCallback*) const",
+        "slot_count_delta": 11,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "MovePlayerPacket",
+          "Packet"
+        ],
+        "other_vtable_associations": 56
+      }
+    ],
+    "Player": [
+      {
+        "class_name": "Player",
+        "slot_index": 0,
+        "target_vaddr_hex": "0xc86c268",
+        "current_name": "Player::vslot_0",
+        "proposed_name": "Player::~Player()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Player::~Player()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Player::~Player()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 81
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 1,
+        "target_vaddr_hex": "0xce033a0",
+        "current_name": "Player::vslot_1",
+        "proposed_name": "Player::~Player()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Player::~Player()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Player::~Player()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 4
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 2,
+        "target_vaddr_hex": "0xc8657f0",
+        "current_name": "Player::vslot_2",
+        "proposed_name": "Entity::_postInit()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::_postInit()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::_postInit()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 74
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 3,
+        "target_vaddr_hex": "0xce02f7c",
+        "current_name": "Player::vslot_3",
+        "proposed_name": "Entity::reset()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::reset()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::reset()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 4,
+        "target_vaddr_hex": "0xc936340",
+        "current_name": "Player::vslot_4",
+        "proposed_name": "Entity::getOwnerEntityType()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::getOwnerEntityType()",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getOwnerEntityType()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 125
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 5,
+        "target_vaddr_hex": "0xce2161c",
+        "current_name": "Player::vslot_5",
+        "proposed_name": "Player::remove()",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Player::remove()",
+          "slot is in the stable prefix"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Player::remove()",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 2
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 6,
+        "target_vaddr_hex": "0xc8728cc",
+        "current_name": "Player::vslot_6",
+        "proposed_name": "Entity::setPos(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::setPos(Vec3 const&)",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::setPos(Vec3 const&)",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 80
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 7,
+        "target_vaddr_hex": "0xc866d80",
+        "current_name": "Player::vslot_7",
+        "proposed_name": "Entity::getPos() const",
+        "name_source": "cross_version",
+        "confidence": "medium",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::getPos() const",
+          "slot is in the stable prefix",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPos() const",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 81
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 8,
+        "target_vaddr_hex": "0xce03414",
+        "current_name": "Player::vslot_8",
+        "proposed_name": "Entity::getPosOld() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::getPosOld() const",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosOld() const",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 9,
+        "target_vaddr_hex": "0xce03c9c",
+        "current_name": "Player::vslot_9",
+        "proposed_name": "Entity::getPosExtrapolated(float) const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::getPosExtrapolated(float) const",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getPosExtrapolated(float) const",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 0
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 10,
+        "target_vaddr_hex": "0xce0bd48",
+        "current_name": "Player::vslot_10",
+        "proposed_name": "Entity::getVelocity() const",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::getVelocity() const",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::getVelocity() const",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 3
+      },
+      {
+        "class_name": "Player",
+        "slot_index": 11,
+        "target_vaddr_hex": "0xc951e60",
+        "current_name": "Player::vslot_11",
+        "proposed_name": "Entity::move(Vec3 const&)",
+        "name_source": "cross_version",
+        "confidence": "low",
+        "evidence": [
+          "same class and slot index in 0.15.10 reference",
+          "slot count delta: 10",
+          "reference symbol: Entity::move(Vec3 const&)",
+          "reference owner is an alias of a base of Player"
+        ],
+        "reference_version": "0.15.10",
+        "reference_symbol": "Entity::move(Vec3 const&)",
+        "slot_count_delta": 10,
+        "inherited_from": null,
+        "ancestry_chain": [
+          "Player",
+          "Mob",
+          "Actor"
+        ],
+        "other_vtable_associations": 124
+      }
+    ]
+  }
+}

@@ -10,6 +10,14 @@ description = "On-device Ghidra 12.2 SLEIGH/P-code decompiler + stripped ARM64 B
 name = "mcpe_ghidra_rust"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+name-proposals = []
+
+[[bin]]
+name = "name_proposals"
+path = "src/bin/name_proposals.rs"
+required-features = ["name-proposals"]
+
 [dependencies]
 ghidra-decompiler = { git = "https://github.com/Christianzz4603/Reverse-plus-plus.git", rev = "d4feea56f7c7d6202d51b481f1bf7b5b35881363", default-features = false, features = ["mobile"] }
 cpp_demangle = "0.5"

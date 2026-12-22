@@ -4,6 +4,7 @@ pub mod elf_mapper;
 pub mod ghidra_engine;
 pub mod inspector;
 pub mod jni_bridge;
+pub mod name_proposals;
 pub mod rtti_vtables;
 
 #[cfg(test)]

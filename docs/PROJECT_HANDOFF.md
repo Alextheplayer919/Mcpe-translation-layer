@@ -665,6 +665,83 @@ The `(3)` bundle was produced by CI run `51015145523` from commit `22c82d1` and 
 
 This closes the export-gap finding: the post-fix counts match the pre-fix re-aggregation exactly.
 
-### Build-identity note
+### Corrected symbol-state note (2026-12-22)
 
-This APK reports `isStrippedDynsym = false` with 88,687 dynsym entries. The README's general statement that 1.21.10+ builds have stripped game symbols does not hold for this particular APK. Treat the symbol state as build-specific.
+The `(3)` bundle reports `isStrippedDynsym = false` with 88,687 dynsym entries. That flag was computed by counting `_ZN*` names, which includes third-party C++ (v8, WebRTC, Cohtml, libc++) and therefore overstates game symbols. A symbol-origin pass over the same bundle classifies 66,210 symbols as third-party, 21,606 as unknown, and **0 as game/Minecraft**. The build is stripped of game symbols; the old flag was wrong. `bedrock_121111.rs` now classifies symbols with `classify_symbol_origin` and will report `isStrippedDynsym = true` on the next bundle.
+
+## Cross-version name proposals (2026-12-22)
+
+### Purpose
+
+The bundle still contains 469,792 vtable slots, of which 424,982 (90.5%) have only synthetic names such as `Player::vslot_2`. The 0.15.10 bundle has demangled names for the same classes. This pass transfers those names into the 1.21.111.1 bundle as **proposals** with explicit evidence and confidence, so the C++ view becomes readable without claiming certainty.
+
+### Implementation
+
+- `rust/mcpe_ghidra_rust/src/name_proposals.rs` (library module, always compiled):
+  - `ReferenceNameMap` loads the 0.15.10 `vtables` array and indexes names by `(class, slot)`.
+  - Same-class/same-slot transfer is skipped when the modern slot is symbol-backed, pure virtual, or has a zero target.
+  - A `slot_count_delta` guard (default 16) rejects classes whose vtable length moved too far.
+  - Exact base and alias slots are still transferred when the total delta is large. The current alias map is `Entity` ↔ `Actor`, `Block` ↔ `BlockType`.
+  - Slots 0 and 1 only take a name when the reference owner is the class itself (destructors are per-class).
+  - Inherited proposals propagate the nearest ancestor name when the class has no same-slot reference.
+  - Every proposal carries `evidence`, `confidence`, `name_source`, `reference_symbol`, `slot_count_delta`, `ancestry_chain`, and `other_vtable_associations`.
+- `src/bin/name_proposals.rs` is a host-side tool (not shipped in the APK; behind the `name-proposals` feature) that reads the two JSON bundles and writes the full report plus a compact summary.
+- `bedrock_121111.rs` now uses `classify_symbol_origin` for `is_stripped_dynsym`.
+
+### Results on `test-results/mcpe_1.21.111.1_re_bundle (3).7z`
+
+| Metric | Value |
+|---|---|
+| Modern vtable slots | 469,792 |
+| Symbol-backed slots | 45,877 (9.77%) |
+| Proposals | 43,983 across 1,392 classes |
+| Coverage after proposals | 19.13% |
+| By source | 26,231 cross-version, 17,752 inherited |
+| By confidence | 424 high, 9,188 medium, 34,371 low |
+| Symbol origins | 66,210 third-party, 21,606 unknown, 0 game |
+| Slot targets with any symbol | 29,975 (6.38%) |
+| Slot targets with a game symbol | 0 (0.00%) |
+
+Top classes by proposal count: `ServerPlayer` 248, `RemotePlayer` 247, `LocalPlayer` 246, `SimulatedPlayer` 246, `Player` 236, `LavaSlime` 180, `CaveSpider` 178, `Witch` 177, `Blaze` 176, `HumanoidMonster` 176.
+
+### Representative names
+
+- `Player` slot 2 → `Entity::_postInit()`, slot 3 → `Entity::reset()`, slot 5 → `Player::remove()`, slot 6 → `Entity::setPos(Vec3 const&)`, slot 7 → `Entity::getPos() const`.
+- `Mob` slots 0/1 → `Mob::~Mob()`, slot 2 → `Entity::_postInit()`, slot 3 → `Entity::reset()`.
+- `CarrotBlock` slot 1 → `CarrotBlock::~CarrotBlock()`, slot 2 → `CropBlock::tick(BlockSource&, BlockPos const&, Random&)`.
+- `MovePlayerPacket` slot 4 → `MovePlayerPacket::read(RakNet::BitStream*)`, slot 5 → `MovePlayerPacket::handle(RakNet::RakNetGUID const&, NetEventCallback*) const`.
+
+These are proposals, not applied renames. The bundle still stores `current_name`; a later pass can apply the proposals or expose them in the Inspector.
+
+### Caveats
+
+- Slot order can drift when the vtable grows. High confidence is only for exact slot counts or the stable prefix; low confidence is the default for large-delta classes.
+- `Actor` and `Packet` have no 0.15.10 vtable in the reference, so their base classes do not get same-slot names. Their derived classes do.
+- The pass does not recover return types, parameter types beyond the demangled 0.15.10 signature, field names, or cereal codecs.
+- The 0.15.10 names reflect the old ABI; signatures can be stale even when the slot is right.
+
+### Artifacts
+
+- `test-results/names_proposed_summary.json` — counts, top classes, and samples.
+- `test-results/names_proposed_sample.json` — first 300 proposals plus all rows for `Player`, `Mob`, `Animal`, `CarrotBlock`, `MovePlayerPacket`, `LoginPacket`, `Level`.
+- `test-results/names_proposed.json.gz` — full 43,983-row report (1.7 MB compressed).
+- The uncompressed `test-results/names_proposed.json` is generated locally and not tracked.
+
+Reproduce:
+
+```bash
+cargo build --release --features name-proposals --bin name_proposals
+target/release/name_proposals \
+  --reference /path/to/mcpe_0.15.10_libminecraftpe_re.json \
+  --modern /path/to/06_vtables_and_symbols.json \
+  --out names_proposed.json \
+  --summary-out names_proposed_summary.json
+```
+
+### Next readability work
+
+1. Apply the proposals to `RecoveredVtableSlot.current_name` or expose a `proposed_name` field in the Inspector.
+2. Recover return/parameter types from the 0.15.10 signatures and mark stale signatures.
+3. Decompile secondary-only vtable targets; 5,476 addresses currently have no body.
+4. Harvest cereal field names and decompile the codecs (600 schemas, 0 codecs in the `(3)` bundle).
+5. Deduplicate inherited `class_field_candidates` or flag `own` vs `inherited` so `classFieldCandidatesCount` does not overstate class-specific evidence.
