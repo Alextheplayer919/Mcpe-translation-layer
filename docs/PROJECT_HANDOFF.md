@@ -605,9 +605,9 @@ No finding in this audit was checked against a real supported Bedrock library. P
 ### Validation state
 
 - Rust unit tests were run locally on 2026-12-22 with `cargo test --lib`: 16 passed, 0 failed, including `test_secondary_vtable_survives_recovery`.
-- The Android/Kotlin build was not run locally (no JDK/Gradle/Android SDK in this environment). CI must still run on this branch head before the export wiring is treated as build-verified.
-- The export wiring has no dedicated Kotlin test because `Bedrock121111BundleExporter` requires the JNI native library and a full modern APK/ELF input. The existing Kotlin test covers only the 0.15.10 path.
-- The only 7z in the workspace is `mcpe_0.15.10_libminecraftpe_re.7z`, whose payload is a 0.15.10 `armeabi-v7a` analysis (protocol 84). The 1.21.111.1 bundle lives in `test-results/` and was used for the real-data check below; the new export array itself was not regenerated because the matching `.so` is not present.
+- The Android/Kotlin build was not run locally (no JDK/Gradle/Android SDK in this environment). CI run `51015145523` on `22c82d1` completed successfully, which compiles the exporter.
+- The export wiring has no dedicated Kotlin test because `Bedrock121111BundleExporter` requires the JNI native library and a full modern APK/ELF input. The existing Kotlin test covers only the 0.15.10 path; the post-fix `(3)` bundle provides the end-to-end check.
+- The `(2)` 1.21.111.1 bundle was used for the pre-fix shape/volume check. The post-fix `(3)` bundle confirms the new arrays end-to-end.
 
 ### Still open
 
@@ -651,9 +651,19 @@ This was not implemented in this pass because the 0.15.10 `.so` is not present a
 - Packet method accesses are all `vptr_candidate` (269 of 269, offset zero) and none are `field_candidate`. The vptr filter is doing its job; packet methods alone do not produce semantic field candidates.
 - Re-aggregating the bundle's `field_candidate` records with the same keying logic as the Rust report yields 3,599 `(class, offset)` candidate rows across 374 classes. 904 rows are observed in at least three distinct method bodies (the `medium` confidence threshold). `Player` has 33 offsets across 95 analysed methods; `Actor` has 24 across 75.
 
-### Caveat
+### Pre-fix vs post-fix
 
-The exact Rust report is not included in the split bundle, so the 3,599 figure is a faithful re-aggregation of the exported per-method records, not a read of the new `class_field_candidates` array. Counts may differ slightly once the updated APK writes the report directly.
+The `(2)` bundle was produced before the exporter change. Its 3,599 figure above is a re-aggregation of per-method records because the class-level array was absent.
+
+The `(3)` bundle was produced by CI run `51015145523` from commit `22c82d1` and contains the new sections directly:
+
+- `00` reports `classFieldCandidatesCount: 3599` and `entityFocusClassCoverageCount: 3`.
+- `05` has `entityFocusClassCoverage`, `classFieldCandidates` and `classFieldCandidatesScope`.
+- The array has 3,599 rows across 374 classes: 2,695 `low` and 904 `medium`.
+- Coverage: `Actor` 75/137 analysed, `Mob` 85/177, `Player` 95/234. All three are `truncated_by_cap: true` with a cap of 48.
+- `05` grew from 2,388,390 to 5,042,937 bytes. `06` and the APK SHA-256 are unchanged.
+
+This closes the export-gap finding: the post-fix counts match the pre-fix re-aggregation exactly.
 
 ### Build-identity note
 
