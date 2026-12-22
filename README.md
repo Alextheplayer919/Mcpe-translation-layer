@@ -43,7 +43,7 @@ Starting in Bedrock `1.21.10+`, Mojang stripped `.dynsym` game symbols from `lib
   - `02_protocol_and_packets.json` — Protocol `844` packet IDs, dynamic vtable calibration, fingerprinted `BinaryStream` helpers & Ghidra 12.2 decompiled packet codecs
   - `03_blocks_and_world.json` — `"minecraft:*"` blocks, block states, `BlockActor` classes, `SubChunk`/`LevelChunk` Ghidra decompilations & vanilla JSONs
   - `04_items_and_inventory.json` — `"minecraft:*"` items, `ItemStackRequest` / `InventoryTransaction` Ghidra decompilations & item JSONs
-  - `05_entities_and_movement.json` — `"minecraft:*"` entities, `SharedAttributes`, Biomes & `PlayerAuthInputPacket` / `SynchedActorData` Ghidra decompilations
+  - `05_entities_and_movement.json` — `"minecraft:*"` entities, `SharedAttributes`, Biomes, `PlayerAuthInputPacket` / `SynchedActorData` Ghidra decompilations & candidate receiver-relative class field offsets
   - `06_vtables_and_symbols.json` — All recovered stripped Itanium RTTI class hierarchies, `.data.rel.ro` vtables & `.dynsym` symbols
   - `07_cereal_and_ghidra_ir.json` — `cereal::ReflectionCtx` / `*Payload` reflected packet schemas & Ghidra 12.2 SLEIGH/P-code metadata
 
@@ -51,7 +51,7 @@ Starting in Bedrock `1.21.10+`, Mojang stripped `.dynsym` game symbols from `lib
 
 ## Getting the Installable `.apk`
 
-Every push runs [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml), which:
+Every push that changes non-`docs/` files runs [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml), which:
 1. Runs `cargo test` on `rust/mcpe_ghidra_rust` (stripped ARM64 `1.21.111` RTTI, `.eh_frame`, Protocol `844`, Cereal & Ghidra 12.2 decompilation).
 2. Cross-compiles `libmcpe_ghidra_rust.so` for Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) + Linux host JNI.
 3. Runs `gradle testDebugUnitTest` (verifying both `0.15.10` and `1.21.111` + live Ghidra JNI Inspector end-to-end).

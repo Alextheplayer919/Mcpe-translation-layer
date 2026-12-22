@@ -279,6 +279,17 @@ mod tests {
             &[0x1000, 0x1000, 0x1040, 0x1050, 0x1180, 0x1010, 0x11c0, 0x1010],
         );
 
+        // Secondary vtable for a StartGamePacket base subobject (`offset_to_top = -8`).
+        // Recovery must keep this address point in addition to the primary table.
+        put_u64(&mut img, 0x3280, (-8i64) as u64);
+        put_u64(&mut img, 0x3288, rtti_start_game);
+        for (i, &fn_ptr) in [0x1000u64, 0x1000, 0x1040, 0x1050, 0x1180, 0x1010, 0x11c0, 0x1010]
+            .iter()
+            .enumerate()
+        {
+            put_u64(&mut img, 0x3290 + i * 8, fn_ptr);
+        }
+
         // --- Section headers at `0x4000` (`.shstrtab` at `0x4300`) ---
         let mut shstr = 0x4300usize;
         img[shstr] = 0;
@@ -322,6 +333,31 @@ mod tests {
         assert_eq!(decode_aarch64_bitmask_imm(0, 0, 0, 0), Some(1));
         // `ORR W0, WZR, #3` (`imms=1, immr=0`) -> 3
         assert_eq!(decode_aarch64_bitmask_imm(0, 0, 1, 0), Some(3));
+    }
+
+    #[test]
+    fn test_secondary_vtable_survives_recovery() {
+        let bytes = build_synthetic_stripped_121111_elf64();
+        let elf = MappedElf::from_bytes(bytes).expect("parse synthetic ELF64");
+        let rtti_db = RttiVtableDatabase::recover(&elf);
+
+        let start_game: Vec<_> = rtti_db
+            .all_vtables
+            .iter()
+            .filter(|vtable| vtable.class_name == "StartGamePacket")
+            .collect();
+        assert_eq!(
+            start_game.len(),
+            2,
+            "primary and secondary StartGamePacket vtables must both survive recovery"
+        );
+        assert!(start_game.iter().any(|vtable| vtable.offset_to_top == 0));
+        assert!(start_game.iter().any(|vtable| vtable.offset_to_top == -8));
+        assert_eq!(
+            rtti_db.primary_vtables_by_class["StartGamePacket"].offset_to_top,
+            0,
+            "the primary table lookup must not be replaced by the secondary table"
+        );
     }
 
     #[test]
@@ -395,6 +431,13 @@ mod tests {
         );
 
         assert!(report.cereal_schemas.iter().any(|c| c.type_name == "StartGamePayload"));
+        assert!(
+            report
+                .class_field_candidates
+                .iter()
+                .any(|candidate| candidate.class_name == "LoginPacket" && candidate.offset == 16),
+            "expected the LoginPacket receiver field at 0x10 to reach the class candidate catalogue"
+        );
         assert!(report.blocks.iter().any(|b| b.identifier == "minecraft:stone"));
         assert!(report
             .items

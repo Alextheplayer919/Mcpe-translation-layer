@@ -159,6 +159,8 @@ object Bedrock121111BundleExporter {
             jw.name("allVtablesIncluded").value(exportPages.bool("allVtablesIncluded"))
             jw.name("allSymbolsIncluded").value(exportPages.bool("allSymbolsIncluded"))
             jw.name("inferredStreamHelpersCount").value(report.int("inferred_stream_helpers_count") ?: 0)
+            jw.name("classFieldCandidatesCount").value(report.objArr("class_field_candidates").size)
+            jw.name("entityFocusClassCoverageCount").value(report.objArr("entity_focus_class_coverage").size)
             jw.name("neededSharedLibraries").beginArray()
             elf.headerSummary.neededSharedLibraries.forEach { jw.value(it) }
             jw.endArray()
@@ -306,7 +308,7 @@ object Bedrock121111BundleExporter {
         writeSplitFile(
             "05_entities_and_movement.json",
             "entities_and_movement",
-            "1.21.111 'minecraft:*' entities, SharedAttributes, Biomes & PlayerAuthInputPacket / SynchedActorData Ghidra decompilations"
+            "1.21.111 'minecraft:*' entities, SharedAttributes, Biomes, PlayerAuthInputPacket / SynchedActorData Ghidra decompilations & candidate receiver-relative class fields"
         ) { jw ->
             jw.beginObject()
             jw.name("schemaVersion").value(MODERN_SCHEMA_VERSION)
@@ -319,6 +321,16 @@ object Bedrock121111BundleExporter {
             writeMiniJsonValue(jw, report["biomes"])
             jw.name("entityAndMovementDecompiled")
             writeMiniJsonValue(jw, report["entity_and_movement_methods"])
+            jw.name("entityFocusClassCoverage")
+            writeMiniJsonValue(jw, report.objArr("entity_focus_class_coverage"))
+            jw.name("classFieldCandidates")
+            writeMiniJsonValue(jw, report.objArr("class_field_candidates"))
+            jw.name("classFieldCandidatesScope")
+            writeMiniJsonValue(
+                jw,
+                "Receiver-relative field offsets observed in decompiled method bodies only. " +
+                    "Not a complete class layout, not source-level field names, and not a proven C++ type."
+            )
             jw.name("bundledEntityDefinitions").beginObject()
             for ((path, raw) in apkMeta.bundledJsonAssets) {
                 if (path.contains("entit")) {

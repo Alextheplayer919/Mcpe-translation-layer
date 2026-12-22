@@ -1,6 +1,6 @@
 # Project handoff: Bedrock native analysis
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
 ## Purpose
 
@@ -563,4 +563,98 @@ This is the first class-aware candidate catalogue, not a finished semantic datab
 
 - Commit `5429acfde641e1a5c39d05d30f46c0f2ce474e38` fixes the aggregation test module imports identified by CI run #50. The failed run was a Rust test-module name-resolution issue: the helper needed to import `GhidraDecompiledFunction` and `aggregate_class_field_candidates` from their parent modules.
 - CI run #51 for the corrected code commit is [here](https://github.com/Alextheplayer919/Mcpe-translation-layer/actions/runs/50896345609).
-- On the latest check, the Rust unit-test + host JNI build stage completed successfully. Android ABI cross-compilation was still in progress; do not mark the entire APK workflow successful until all later stages and artifact uploads complete.
+- Rechecked 2026-12-22: run #51 completed successfully, including Android ABI cross-compilation, Kotlin tests and APK assembly/upload. The code at `5429acfde641e1a5c39d05d30f46c0f2ce474e38` is build-verified.
+- The current branch head `865bae701d5c8886db554865eeb37c85f5f2cefd` is a docs-only commit. The workflow ignores `docs/**`, so no run exists for that head; the compiled code is unchanged from the verified `5429acf` commit.
+
+## Documentation audit (2026-12-22)
+
+This pass checked the handoff/README claims against the current branch and the GitHub API. It did not run the Rust or Android builds locally and did not use a real Bedrock library.
+
+### Verified
+
+- README build identity matches code: app `versionName = "2.0.0"`, `versionCode = 5`, ABIs `arm64-v8a`/`armeabi-v7a`/`x86_64`; 0.15.10 protocol `84` and 1.21.111 protocol `844` match `Mcpe01510ProtocolKnowledge.kt` and `Bedrock121111BundleExporter.kt`.
+- Bundle file lists match the exporters: seven `00..06` files for 0.15.10 and eight `00..07` files for 1.21.111.
+- Secondary vtables are retained in `RttiVtableDatabase::all_vtables`, counted separately, and exported by `inspector.rs` with an `is_secondary` field.
+- Registry classification no longer defaults unknown identifiers to blocks, vote classification requires at least two votes and a unique winner, and the biome suffix is `_wastes`.
+- Stream-helper fingerprinting returns `Unknown` when instruction evidence is absent.
+- `class_associations` and per-method `field_accesses` reach `02_protocol_and_packets.json` because whole packet objects are written.
+
+### Gaps found
+
+- `class_field_candidates` and `entity_focus_class_coverage` were serialized in the Rust report but not referenced by `Bedrock121111BundleExporter.kt`. Fixed in the follow-up below.
+- `method_owner_candidates` is built from `primary_vtables_by_class` only (`rtti_vtables.rs`, step 5). Secondary vtables are preserved and exported, but their slots do not contribute class-owner candidates, so a function reachable only through a secondary base subobject will not gain that owner association.
+- There was no synthetic multiple-inheritance fixture asserting secondary vtables survive `RttiVtableDatabase::recover`. Added in the follow-up below.
+- `rust/mcpe_ghidra_rust/Cargo.lock` is gitignored. The crate is an application/cdylib with a git dependency, so floating transitive versions make builds non-reproducible. Committing the lockfile is recommended.
+- The inspector session cache still reuses by `so_path` plus file size only (`inspector.rs`, `open_or_reuse_session`). A same-size rebuild would be reused without re-analysis. This remains the previously noted open issue.
+- README says every push runs `build-apk.yml`, but the workflow ignores `docs/**` pushes. Minor wording issue.
+
+### Still unvalidated
+
+No finding in this audit was checked against a real supported Bedrock library. Precision/recall of names, boundaries, xrefs, class associations and field candidates remain unmeasured.
+
+## Export and secondary-vtable follow-up (2026-12-22)
+
+### Changes
+
+- `05_entities_and_movement.json` now writes `entityFocusClassCoverage`, `classFieldCandidates` and `classFieldCandidatesScope`. The first two come directly from the Rust report, so the exported ZIP no longer drops the class-level candidate catalogue.
+- `00_manifest_and_apk.json` now records `classFieldCandidatesCount` and `entityFocusClassCoverageCount` in `binaryAnalysisStats`.
+- The synthetic stripped AArch64 fixture now includes a secondary `StartGamePacket` vtable with `offset_to_top = -8`.
+- New Rust test `test_secondary_vtable_survives_recovery` asserts that both the primary and secondary tables survive recovery and that `primary_vtables_by_class` still resolves to the offset-zero table.
+- README's 1.21.111 `05` description now mentions the candidate receiver-relative class fields.
+
+### Validation state
+
+- Rust unit tests were run locally on 2026-12-22 with `cargo test --lib`: 16 passed, 0 failed, including `test_secondary_vtable_survives_recovery`.
+- The Android/Kotlin build was not run locally (no JDK/Gradle/Android SDK in this environment). CI must still run on this branch head before the export wiring is treated as build-verified.
+- The export wiring has no dedicated Kotlin test because `Bedrock121111BundleExporter` requires the JNI native library and a full modern APK/ELF input. The existing Kotlin test covers only the 0.15.10 path.
+- The only 7z in the workspace is `mcpe_0.15.10_libminecraftpe_re.7z`, whose payload is a 0.15.10 `armeabi-v7a` analysis (protocol 84). The 1.21.111.1 bundle lives in `test-results/` and was used for the real-data check below; the new export array itself was not regenerated because the matching `.so` is not present.
+
+### Still open
+
+- `method_owner_candidates` still derives only from primary tables.
+- `rust/mcpe_ghidra_rust/Cargo.lock` is still gitignored.
+- Inspector session reuse is still keyed by path and file size.
+- No real supported Bedrock library has been used to validate any of this work.
+
+## Review of the provided 0.15.10 7z (2026-12-22)
+
+The workspace contains `mcpe_0.15.10_libminecraftpe_re.7z` (one JSON file). It is a **0.15.10** analysis, not a 1.21.111 archive:
+
+- `protocolSummary.targetMcpeVersionGuess` is `0.15.10.0`, network protocol `84`, RakNet `7`.
+- `elfBinary.abi` is `armeabi-v7a`, 32-bit ARM.
+- The payload has 65 packets, 2,143 vtables and 49,036 symbols.
+
+### Likely 0.15.10 vtable-group over-read
+
+The legacy `VtableAnalyzer` walks each `_ZTV*` symbol as a single flat vtable. In the Itanium ABI a `_ZTV<Class>` symbol can cover a group containing the primary table and one or more secondary base-subobject tables. Evidence in the JSON is consistent with that group being read as slots:
+
+- 27 slots across the catalogue resolve to `typeinfo for ...` addresses, for example `boost::exception_detail::clone_impl<...>` at slot indices `0`, `7` and `14`. Those indices look like secondary-table headers, not virtual functions.
+- `Player`, `Horse`, `LocalPlayer`, `RemotePlayer` and `ServerPlayer` all hit the 256-slot cap.
+
+The current 1.21.111 Rust scanner already walks table groups and keeps secondary tables. The legacy Kotlin analyzer does not. A fix should:
+
+1. Walk each `_ZTV` symbol as a group rather than one table.
+2. Detect a table header by a plausible `offset_to_top` plus a resolved `_ZTI` pointer at `+ptrSize`.
+3. Emit each table with `offsetToTop` and `isSecondary`.
+4. Add a synthetic multi-inheritance fixture to the Kotlin test.
+
+This was not implemented in this pass because the 0.15.10 `.so` is not present and no 1.21.111 analysis archive was available to validate the change. The finding is from the exported JSON only.
+
+## Real 1.21.111.1 bundle check (2026-12-22)
+
+`test-results/mcpe_1.21.111.1_re_bundle (2).7z` contains the eight-file 1.21.111.1 bundle. The manifest identifies `arm64-v8a`, APK version `1.21.111.1` (version code `952111101`), and `libminecraftpe.so` SHA-256 `65b9a43178a8b2cde19b6e000613b1453f8f2ea964b094faaf6e206ef041fed1`.
+
+### Confirmed by the bundle
+
+- `00_manifest_and_apk.json` reports 48,724 recovered vtables: 47,469 primary and 1,226 secondary. All 48,724 were exported. This confirms secondary tables are real and numerous in the target build, not a synthetic edge case.
+- `05_entities_and_movement.json` contains 160 entity/movement method bodies with `field_accesses` and `class_associations`, but no `classFieldCandidates` or `entityFocusClassCoverage`. This is the export gap the follow-up fixes.
+- Packet method accesses are all `vptr_candidate` (269 of 269, offset zero) and none are `field_candidate`. The vptr filter is doing its job; packet methods alone do not produce semantic field candidates.
+- Re-aggregating the bundle's `field_candidate` records with the same keying logic as the Rust report yields 3,599 `(class, offset)` candidate rows across 374 classes. 904 rows are observed in at least three distinct method bodies (the `medium` confidence threshold). `Player` has 33 offsets across 95 analysed methods; `Actor` has 24 across 75.
+
+### Caveat
+
+The exact Rust report is not included in the split bundle, so the 3,599 figure is a faithful re-aggregation of the exported per-method records, not a read of the new `class_field_candidates` array. Counts may differ slightly once the updated APK writes the report directly.
+
+### Build-identity note
+
+This APK reports `isStrippedDynsym = false` with 88,687 dynsym entries. The README's general statement that 1.21.10+ builds have stripped game symbols does not hold for this particular APK. Treat the symbol state as build-specific.
